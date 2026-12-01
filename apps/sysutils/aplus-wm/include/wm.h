@@ -27,6 +27,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <cairo/cairo.h>
 
@@ -224,7 +225,7 @@
  * @brief The session menu that slides out of the rail beside the power button and down into the border, and its glyphs' radius.
  */
 #define WM_TASKBAR_SESSION_WIDTH 168
-#define WM_TASKBAR_SESSION_ROWS  3
+#define WM_TASKBAR_SESSION_ROWS  4
 #define WM_TASKBAR_SESSION_GLYPH 7.0
 
 #define WM_TASKBAR_VOLUME_WIDTH  232
@@ -255,10 +256,12 @@
 #define WM_TASKBAR_MUTE     (UINT32_MAX - 7)
 #define WM_TASKBAR_SLIDER   (UINT32_MAX - 8)
 #define WM_TASKBAR_NETWORK  (UINT32_MAX - 9)
+#define WM_TASKBAR_LOGOUT   (UINT32_MAX - 10)
 #define WM_TASKBAR_MENU(i)  (UINT32_MAX - 32 - (uint32_t)(i))
 #define WM_TASKBAR_PIN(i)   (UINT32_MAX - 64 - (uint32_t)(i))
 #define WM_SHUTDOWN_PATH    "/usr/sbin/shutdown"
 #define WM_LAUNCHER_PATH    "/usr/bin/aplus-launcher"
+#define WM_GREETER_PATH     "/usr/sbin/aplus-greeter"
 #define WM_MIXER_PATH       "/dev/mixer"
 
 /**
@@ -266,6 +269,12 @@
  */
 #define WM_CACHE_PATH    "/var/run/.wm"
 #define WM_LAUNCHER_COPY WM_CACHE_PATH "/aplus-launcher"
+
+#define WM_SESSION_GROUPS_MAX 32
+#define WM_SESSION_PGIDS_MAX  128
+#define WM_SESSION_GRACE_MS   2000
+#define WM_GREETER_RESPAWN_MS 1000
+#define WM_SESSION_PATH       "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
 
 /**
  * @brief The applications pinned to the taskbar, where the list is kept between boots, and what describes and opens them.
@@ -495,6 +504,7 @@ typedef struct {
 typedef enum {
     WM_DRAWER_RAIL,
     WM_DRAWER_BOTTOM,
+    WM_DRAWER_TOP,
     WM_DRAWER_EDGES,
 } wm_drawer_edge_t;
 
@@ -704,6 +714,7 @@ struct wm_client {
 
     int fd;
     int32_t pid;
+    uint32_t uid;
 
     bool hello;
     bool dead;
@@ -869,6 +880,22 @@ typedef struct {
     ui_damage_t damage;
     ui_damage_t glass_damage;
 
+    struct {
+        bool active;
+        char user[UI_CTL_USER_MAX];
+        uid_t uid;
+        gid_t gid;
+        gid_t groups[WM_SESSION_GROUPS_MAX];
+        int ngroups;
+        char home[WM_APP_PATH_MAX];
+        char shell[WM_APP_PATH_MAX];
+        pid_t pgids[WM_SESSION_PGIDS_MAX];
+        size_t pgids_count;
+        uint64_t ending;
+        pid_t greeter;
+        uint64_t greeter_at;
+    } session;
+
     bool running;
 
 } wm_server_t;
@@ -975,7 +1002,22 @@ bool wm_keys_handle(uint16_t vkey, uint8_t down);
 void wm_keys_reap(void);
 void wm_keys_on_child(int signum);
 void wm_spawn(const char* const* argv);
+pid_t wm_spawn_root(const char* const* argv);
 void wm_launcher_copy(void);
+
+/**
+ * @brief Implemented in session.c.
+ */
+bool wm_session_active(void);
+void wm_session_start(void);
+int wm_session_begin(const char* user, char* text, size_t size);
+void wm_session_end(void);
+int wm_session_tick(uint64_t now);
+void wm_session_reaped(pid_t pid);
+char** wm_session_environ(void);
+void wm_session_free_environ(char** envp);
+void wm_session_enter(void);
+void wm_session_track(pid_t pid);
 
 /**
  * @brief Implemented in taskbar.c.

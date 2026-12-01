@@ -121,6 +121,50 @@ static void wm_control_get_option(const uint8_t* payload, size_t size, ui_msg_ct
 }
 
 
+static void wm_control_session_begin(const wm_client_t* client, const uint8_t* payload, size_t size, ui_msg_ctl_reply_t* reply) {
+
+    ui_msg_ctl_session_t msg;
+
+    if (size != sizeof(msg)) {
+        reply->status = EINVAL;
+        snprintf(reply->text, sizeof(reply->text), "malformed request");
+        return;
+    }
+
+    if (client->uid != 0 || client->pid <= 0 || client->pid != wm.session.greeter) {
+        reply->status = EPERM;
+        snprintf(reply->text, sizeof(reply->text), "only the greeter starts a session");
+        return;
+    }
+
+    memcpy(&msg, payload, sizeof(msg));
+
+    msg.user[sizeof(msg.user) - 1] = '\0';
+
+    if (wm_session_begin(msg.user, reply->text, sizeof(reply->text)) < 0) {
+        reply->status = errno ? errno : EIO;
+    }
+}
+
+
+static void wm_control_session_end(const wm_client_t* client, ui_msg_ctl_reply_t* reply) {
+
+    if (!wm_session_active()) {
+        reply->status = ESRCH;
+        snprintf(reply->text, sizeof(reply->text), "nobody is logged in");
+        return;
+    }
+
+    if (client->uid != 0 && client->uid != (uint32_t)wm.session.uid) {
+        reply->status = EPERM;
+        snprintf(reply->text, sizeof(reply->text), "not your session");
+        return;
+    }
+
+    wm_session_end();
+}
+
+
 static int wm_control_get_clipboard(wm_client_t* client) {
 
     const size_t length = sizeof(ui_msg_ctl_reply_t) + wm.clipboard.size;
@@ -200,6 +244,14 @@ int wm_control_handle(wm_client_t* client, uint16_t type, const uint8_t* payload
 
         case UI_CTL_GET_CLIPBOARD:
             return wm_control_get_clipboard(client);
+
+        case UI_CTL_SESSION_BEGIN:
+            wm_control_session_begin(client, payload, size, &reply);
+            break;
+
+        case UI_CTL_SESSION_END:
+            wm_control_session_end(client, &reply);
+            break;
 
         default:
             reply.status = ENOSYS;

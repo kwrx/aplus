@@ -97,8 +97,14 @@ static int wm_screenshot_open(wm_screenshot_job_t* job) {
     char dir[WM_APP_PATH_MAX];
     char stamp[32] = "unknown";
 
-    const char* home = getenv("HOME");
-    if (!home || snprintf(dir, sizeof(dir), "%s/" UI_SCREENSHOT_DIR, home) >= (int)sizeof(dir) || (mkdir(dir, 0755) < 0 && errno != EEXIST)) {
+    const char* home = wm_session_active() ? wm.session.home : getenv("HOME");
+    if (!home || snprintf(dir, sizeof(dir), "%s/" UI_SCREENSHOT_DIR, home) >= (int)sizeof(dir)) {
+        snprintf(dir, sizeof(dir), UI_SCREENSHOT_FALLBACK);
+    } else if (mkdir(dir, 0755) == 0) {
+        if (wm_session_active() && chown(dir, wm.session.uid, wm.session.gid) < 0) {
+            ulog_warnf("cannot give %s to %s: %s", dir, wm.session.user, strerror(errno));
+        }
+    } else if (errno != EEXIST) {
         snprintf(dir, sizeof(dir), UI_SCREENSHOT_FALLBACK);
     }
 
@@ -128,6 +134,11 @@ static int wm_screenshot_open(wm_screenshot_job_t* job) {
         }
 
         if ((job->fd = open(job->part, O_WRONLY | O_CREAT | O_EXCL, 0644)) >= 0) {
+
+            if (wm_session_active() && fchown(job->fd, wm.session.uid, wm.session.gid) < 0) {
+                ulog_warnf("cannot give %s to %s: %s", job->part, wm.session.user, strerror(errno));
+            }
+
             return 0;
         }
 

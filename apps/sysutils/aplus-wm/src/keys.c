@@ -150,20 +150,39 @@ static uint16_t wm_modifier_of(uint16_t vkey) {
  *
  * @param argv The program and its arguments, NULL terminated.
  */
-void wm_spawn(const char* const* argv) {
+static pid_t wm_spawn_process(const char* const* argv, bool user) {
+
+    char** envp = user ? wm_session_environ() : environ;
+
+    if (!envp) {
+
+        ulog_errorf("cannot build the session environment for %s", argv[0]);
+        return -1;
+    }
 
     pid_t pid = fork();
 
     if (pid < 0) {
 
         ulog_errorf("fork() failed: %s", strerror(errno));
-        return;
+
+        if (user) {
+            wm_session_free_environ(envp);
+        }
+
+        return -1;
     }
 
     if (pid > 0) {
 
+        if (user) {
+            setpgid(pid, pid);
+            wm_session_track(pid);
+            wm_session_free_environ(envp);
+        }
+
         ulog_debugf("spawned %s as pid %d", argv[0], pid);
-        return;
+        return pid;
     }
 
 
@@ -171,13 +190,41 @@ void wm_spawn(const char* const* argv) {
         close(fd);
     }
 
-    if (strcmp(argv[0], WM_LAUNCHER_PATH) == 0) {
-        execv(WM_LAUNCHER_COPY, (char* const*)argv);
+    signal(SIGPIPE, SIG_DFL);
+    signal(SIGHUP, SIG_DFL);
+    signal(SIGINT, SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGCHLD, SIG_DFL);
+
+    if (user) {
+        wm_session_enter();
     }
 
-    execv(argv[0], (char* const*)argv);
+    if (strcmp(argv[0], WM_LAUNCHER_PATH) == 0) {
+        execve(WM_LAUNCHER_COPY, (char* const*)argv, envp);
+    }
+
+    execve(argv[0], (char* const*)argv, envp);
 
     _exit(127);
+}
+
+
+void wm_spawn(const char* const* argv) {
+
+    if (!wm_session_active()) {
+
+        ulog_warnf("nobody is logged in, not starting %s", argv[0]);
+        return;
+    }
+
+    wm_spawn_process(argv, true);
+}
+
+
+pid_t wm_spawn_root(const char* const* argv) {
+
+    return wm_spawn_process(argv, false);
 }
 
 
@@ -454,6 +501,10 @@ bool wm_keys_handle(uint16_t vkey, uint8_t down) {
         return true;
     }
 
+    if (!wm_session_active()) {
+        return false;
+    }
+
     if (wm_taskbar_menu_key(vkey)) {
         wm_swallowed[word] |= bit;
         return true;
@@ -570,7 +621,9 @@ void wm_keys_reap(void) {
 
     wm_keys_exited = 0;
 
-    while (waitpid(-1, NULL, WNOHANG) > 0) {
-        ;
+    pid_t pid;
+
+    while ((pid = waitpid(-1, NULL, WNOHANG)) > 0) {
+        wm_session_reaped(pid);
     }
 }

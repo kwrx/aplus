@@ -61,7 +61,20 @@ static void wm_drawer_outline_bottom(cairo_t* cr, double x0, double x1, double y
 }
 
 
+static void wm_drawer_outline_top(cairo_t* cr, double x0, double x1, double y1, double yt, double corner, double fillet, double edge) {
+
+    cairo_arc(cr, x0 - fillet, yt + fillet, WM_MAX(fillet - edge, 0.0), 3.0 * M_PI / 2.0, 2.0 * M_PI);
+    cairo_arc_negative(cr, x0 + corner, y1 - corner, corner + edge, M_PI, M_PI / 2.0);
+    cairo_arc_negative(cr, x1 - corner, y1 - corner, corner + edge, M_PI / 2.0, 0.0);
+    cairo_arc(cr, x1 + fillet, yt + fillet, WM_MAX(fillet - edge, 0.0), M_PI, 3.0 * M_PI / 2.0);
+}
+
+
 static wm_drawer_t* wm_drawer_of(const wm_window_t* win) {
+
+    if (win->flags & UI_WINDOW_TOP) {
+        return &wm.drawers[WM_DRAWER_TOP];
+    }
 
     return &wm.drawers[(win->flags & UI_WINDOW_BOTTOM) ? WM_DRAWER_BOTTOM : WM_DRAWER_RAIL];
 }
@@ -99,12 +112,18 @@ static wm_rect_t wm_drawer_extent(const wm_drawer_t* drawer, uint64_t now) {
 
     const double span = ui_anim_value(&drawer->span, now);
 
-    if (wm_drawer_edge(drawer) == WM_DRAWER_BOTTOM) {
+    if (wm_drawer_edge(drawer) != WM_DRAWER_RAIL) {
 
         const double reveal = drawer->rect.height * open;
-        const double bottom = drawer->rect.y + drawer->rect.height;
         const double left   = floor(wm_drawer_center(drawer) - span / 2.0) - WM_TASKBAR_RADIUS - 2;
-        const double top    = floor(bottom - reveal) - 2;
+
+        double top    = drawer->rect.y;
+        double bottom = top + ceil(reveal) + 2;
+
+        if (wm_drawer_edge(drawer) == WM_DRAWER_BOTTOM) {
+            bottom = drawer->rect.y + drawer->rect.height;
+            top    = floor(bottom - reveal) - 2;
+        }
 
         const wm_rect_t r = {(int)left, (int)top, (int)ceil(span) + 2 * WM_TASKBAR_RADIUS + 5, (int)(bottom - top)};
 
@@ -156,6 +175,9 @@ static void wm_drawer_place(wm_drawer_t* drawer, wm_window_t* win) {
     if (wm_drawer_edge(drawer) == WM_DRAWER_BOTTOM) {
         win->x = work.x + (work.width - win->width) / 2;
         win->y = work.y + work.height - win->height;
+    } else if (wm_drawer_edge(drawer) == WM_DRAWER_TOP) {
+        win->x = work.x + (work.width - win->width) / 2;
+        win->y = work.y;
     } else {
         win->x = work.x;
         win->y = work.y;
@@ -170,7 +192,7 @@ static void wm_drawer_place(wm_drawer_t* drawer, wm_window_t* win) {
 
 static double wm_drawer_span_of(const wm_drawer_t* drawer, const wm_window_t* win) {
 
-    return wm_drawer_edge(drawer) == WM_DRAWER_BOTTOM ? win->width : win->height;
+    return wm_drawer_edge(drawer) != WM_DRAWER_RAIL ? win->width : win->height;
 }
 
 
@@ -337,7 +359,7 @@ static wm_window_t* wm_drawer_hit(const wm_drawer_t* drawer, int x, int y) {
 
     wm_rect_t r = {win->x, win->y, win->width, WM_MIN(win->height, span)};
 
-    if (wm_drawer_edge(drawer) == WM_DRAWER_BOTTOM) {
+    if (wm_drawer_edge(drawer) != WM_DRAWER_RAIL) {
 
         r.width  = WM_MIN(win->width, span);
         r.x      = win->x + (win->width - r.width) / 2;
@@ -357,9 +379,16 @@ static wm_window_t* wm_drawer_hit(const wm_drawer_t* drawer, int x, int y) {
  */
 wm_window_t* wm_drawer_at(int x, int y) {
 
-    wm_window_t* win = wm_drawer_hit(&wm.drawers[WM_DRAWER_RAIL], x, y);
+    for (int i = 0; i < WM_DRAWER_EDGES; i++) {
 
-    return win ? win : wm_drawer_hit(&wm.drawers[WM_DRAWER_BOTTOM], x, y);
+        wm_window_t* win = wm_drawer_hit(&wm.drawers[i], x, y);
+
+        if (win) {
+            return win;
+        }
+    }
+
+    return NULL;
 }
 
 
@@ -377,7 +406,7 @@ wm_rect_t wm_drawer_glass_shape(wm_drawer_edge_t edge) {
 
     const wm_rect_t panel = drawer->rect;
 
-    if (edge == WM_DRAWER_BOTTOM) {
+    if (edge != WM_DRAWER_RAIL) {
 
         const int span = WM_MAX(panel.width, (int)ceil(ui_anim_value(&drawer->span, wm.frame_time)));
         const int left = (int)floor(wm_drawer_center(drawer) - span / 2.0);
@@ -458,7 +487,9 @@ static void wm_drawer_paint_rail(cairo_t* cr, wm_drawer_t* drawer) {
 }
 
 
-static void wm_drawer_paint_bottom(cairo_t* cr, wm_drawer_t* drawer) {
+static void wm_drawer_paint_edge(cairo_t* cr, wm_drawer_t* drawer) {
+
+    const bool top = wm_drawer_edge(drawer) == WM_DRAWER_TOP;
 
     const double open   = ui_anim_value(&drawer->open, wm.frame_time);
     const double reveal = round(drawer->rect.height * open);
@@ -466,8 +497,9 @@ static void wm_drawer_paint_bottom(cairo_t* cr, wm_drawer_t* drawer) {
 
     const double x0 = round(wm_drawer_center(drawer) - span / 2.0);
     const double x1 = x0 + span;
-    const double yb = drawer->rect.y + drawer->rect.height;
-    const double y1 = yb - reveal;
+    const double yb = top ? drawer->rect.y : drawer->rect.y + drawer->rect.height;
+    const double y1 = top ? yb + reveal : yb - reveal;
+    const double ys = top ? yb : y1;
 
     if (reveal < 1.0 || span < 1.0) {
         return;
@@ -477,14 +509,20 @@ static void wm_drawer_paint_bottom(cairo_t* cr, wm_drawer_t* drawer) {
     const double corner = WM_MIN(WM_TASKBAR_RADIUS, WM_MIN(reveal, span) / 2.0);
     const double fillet = WM_MIN(WM_TASKBAR_RADIUS, reveal - corner);
 
-    const wm_rect_t shape = {(int)x0, (int)y1, (int)span, (int)reveal};
+    const wm_rect_t shape = {(int)x0, (int)ys, (int)span, (int)reveal};
 
     wm_taskbar_shadow(cr, &shape, open);
 
     cairo_save(cr);
 
     cairo_new_path(cr);
-    wm_drawer_outline_bottom(cr, x0, x1, y1, yb, corner, fillet, 0.0);
+
+    if (top) {
+        wm_drawer_outline_top(cr, x0, x1, y1, yb, corner, fillet, 0.0);
+    } else {
+        wm_drawer_outline_bottom(cr, x0, x1, y1, yb, corner, fillet, 0.0);
+    }
+
     cairo_close_path(cr);
 
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
@@ -495,10 +533,10 @@ static void wm_drawer_paint_bottom(cairo_t* cr, wm_drawer_t* drawer) {
 
     if (surface) {
 
-        cairo_rectangle(cr, x0, y1, span, reveal);
+        cairo_rectangle(cr, x0, ys, span, reveal);
         cairo_clip(cr);
 
-        cairo_set_source_surface(cr, surface, drawer->rect.x, y1);
+        cairo_set_source_surface(cr, surface, drawer->rect.x, top ? y1 - drawer->rect.height : y1);
         cairo_paint(cr);
     }
 
@@ -506,7 +544,13 @@ static void wm_drawer_paint_bottom(cairo_t* cr, wm_drawer_t* drawer) {
 
 
     cairo_new_path(cr);
-    wm_drawer_outline_bottom(cr, x0, x1, y1, yb, corner, fillet, 0.5);
+
+    if (top) {
+        wm_drawer_outline_top(cr, x0, x1, y1, yb, corner, fillet, 0.5);
+    } else {
+        wm_drawer_outline_bottom(cr, x0, x1, y1, yb, corner, fillet, 0.5);
+    }
+
     wm_taskbar_edge(cr);
 }
 
@@ -538,10 +582,10 @@ void wm_drawer_paint(cairo_t* cr, const wm_rect_t* damage, size_t count) {
             continue;
         }
 
-        if (i == WM_DRAWER_BOTTOM) {
-            wm_drawer_paint_bottom(cr, drawer);
-        } else {
+        if (i == WM_DRAWER_RAIL) {
             wm_drawer_paint_rail(cr, drawer);
+        } else {
+            wm_drawer_paint_edge(cr, drawer);
         }
     }
 }

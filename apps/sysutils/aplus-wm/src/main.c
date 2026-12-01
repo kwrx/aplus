@@ -35,6 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -114,6 +115,10 @@ static int wm_listen(const char* path) {
         ulog_errorf("bind() failed on %s: %s", path, strerror(errno));
         close(fd);
         return -1;
+    }
+
+    if (chmod(path, 0666) < 0) {
+        ulog_warnf("cannot open %s to every user: %s", path, strerror(errno));
     }
 
     if (listen(fd, 16) < 0) {
@@ -255,6 +260,8 @@ int main(int argc, char** argv) {
 
     wm_launcher_copy();
 
+    wm_session_start();
+
 
     signal(SIGINT, wm_on_signal);
     signal(SIGTERM, wm_on_signal);
@@ -274,7 +281,7 @@ int main(int argc, char** argv) {
     wm_composite();
 
 
-    int timeout = -1;
+    int timeout = wm_session_tick(ui_anim_now());
 
     while (wm.running) {
 
@@ -333,6 +340,8 @@ int main(int argc, char** argv) {
         if (e < 0) {
 
             if (errno == EINTR) {
+                wm_keys_reap();
+                timeout = 0;
                 continue;
             }
 
@@ -422,6 +431,12 @@ int main(int argc, char** argv) {
             const uint64_t spent = ui_anim_now() - wm.frame_time;
 
             timeout = spent >= (uint64_t)next ? 0 : next - (int)spent;
+        }
+
+        const int session = wm_session_tick(ui_anim_now());
+
+        if (session >= 0 && (timeout < 0 || session < timeout)) {
+            timeout = session;
         }
     }
 

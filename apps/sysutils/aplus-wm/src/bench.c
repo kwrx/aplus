@@ -1117,6 +1117,7 @@ int wm_bench_main(int argc, char** argv) {
 
     wm.next_window_id = 1;
     wm.running        = true;
+    wm.session.active = true;
 
     wm_theme_init();
 

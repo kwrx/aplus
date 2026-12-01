@@ -115,7 +115,11 @@ wm_client_t* wm_client_accept(int listener, bool control) {
 
     client->fd      = fd;
     client->control = control;
-    client->pid     = getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &length) == 0 && length == sizeof(cred) ? cred.pid : 0;
+
+    const bool known = getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &length) == 0 && length == sizeof(cred);
+
+    client->pid = known ? cred.pid : 0;
+    client->uid = known ? (uint32_t)cred.uid : UINT32_MAX;
 
     client->next = wm.clients;
     wm.clients   = client;

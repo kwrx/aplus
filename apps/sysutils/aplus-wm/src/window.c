@@ -157,9 +157,19 @@ wm_rect_t wm_window_frame(const wm_window_t* win) {
  * @param win The window.
  * @return The radius in pixels.
  */
+static bool wm_window_fills_display(const wm_window_t* win) {
+
+    if (win->maximized) {
+        return true;
+    }
+
+    return wm_window_borderless(win) && win->x <= 0 && win->y <= 0 && win->x + win->width >= wm.display.width && win->y + win->height >= wm.display.height;
+}
+
+
 int wm_window_radius(const wm_window_t* win) {
 
-    return win->maximized ? 0 : UI_WINDOW_RADIUS;
+    return wm_window_fills_display(win) ? 0 : UI_WINDOW_RADIUS;
 }
 
 
@@ -173,7 +183,7 @@ wm_rect_t wm_window_shadow_rect(const wm_window_t* win) {
 
     const wm_rect_t f = wm_window_frame(win);
 
-    return win->maximized ? f : wm_shadow_reach(&f);
+    return wm_window_fills_display(win) ? f : wm_shadow_reach(&f);
 }
 
 
@@ -362,6 +372,24 @@ static int wm_window_alloc_backstore(wm_window_t* win, int width, int height) {
         return -1;
     }
 
+    if (win->client && win->client->uid != 0 && win->client->uid != UINT32_MAX) {
+
+        struct shmid_ds ds;
+
+        if (shmctl(id, IPC_STAT, &ds) < 0) {
+            shmctl(id, IPC_RMID, NULL);
+            return -1;
+        }
+
+        ds.shm_perm.uid  = (uid_t)win->client->uid;
+        ds.shm_perm.mode = 0600;
+
+        if (shmctl(id, IPC_SET, &ds) < 0) {
+            shmctl(id, IPC_RMID, NULL);
+            return -1;
+        }
+    }
+
 
     void* addr = shmat(id, NULL, 0);
 
@@ -422,7 +450,7 @@ void wm_window_clamp_size(const wm_window_t* win, int* width, int* height) {
     const wm_insets_t in = wm_window_insets(win);
     const wm_rect_t work = wm_workarea();
 
-    const bool bottom = wm_window_drawer(win) && (win->flags & UI_WINDOW_BOTTOM);
+    const bool bottom = wm_window_drawer(win) && (win->flags & (UI_WINDOW_BOTTOM | UI_WINDOW_TOP));
 
     const int max_width  = work.width - in.left - in.right - (bottom ? 2 * WM_TASKBAR_RADIUS : 0);
     const int max_height = work.height - in.top - in.bottom - (bottom ? WM_TASKBAR_RADIUS : 0);
@@ -1549,7 +1577,7 @@ void wm_window_paint_still(cairo_t* cr, wm_window_t* win) {
     const double focus     = ui_anim_value(&win->focus, wm.frame_time);
 
 
-    if (!win->maximized) {
+    if (!wm_window_fills_display(win)) {
 
         const double strength = ui_lerp(WM_SHADOW_IDLE, 1.0, focus);
 

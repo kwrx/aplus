@@ -93,6 +93,7 @@ static const struct {
     const char* label;
     const char* const* argv;
 } wm_taskbar_session_rows[WM_TASKBAR_SESSION_ROWS] = {
+    {WM_TASKBAR_LOGOUT,   "Log out",   NULL               },
     {WM_TASKBAR_HALT,     "Halt",      wm_taskbar_halt    },
     {WM_TASKBAR_RESTART,  "Restart",   wm_taskbar_restart },
     {WM_TASKBAR_SHUTDOWN, "Shut down", wm_taskbar_shutdown},
@@ -370,6 +371,10 @@ wm_rect_t wm_taskbar_rect(void) {
  */
 wm_rect_t wm_workarea(void) {
 
+    if (!wm_session_active()) {
+        return (wm_rect_t){0, 0, wm.display.width, wm.display.height};
+    }
+
     const wm_rect_t r = {WM_TASKBAR_WIDTH, WM_TASKBAR_BORDER, wm.display.width - WM_TASKBAR_WIDTH - WM_TASKBAR_BORDER, wm.display.height - 2 * WM_TASKBAR_BORDER};
 
     return r;
@@ -527,6 +532,10 @@ static bool wm_taskbar_session_open(void) {
  * wherever that menu was opened.
  */
 bool wm_taskbar_contains(int x, int y) {
+
+    if (!wm_session_active()) {
+        return false;
+    }
 
     const wm_rect_t work = wm_workarea();
 
@@ -804,7 +813,7 @@ static void wm_taskbar_glass_add(wm_rect_t* shapes, wm_blur_t** backdrops, size_
 
 size_t wm_taskbar_glass_shapes(wm_rect_t* shapes, wm_blur_t** backdrops, size_t max) {
 
-    if (!wm_taskbar_frosted()) {
+    if (!wm_taskbar_frosted() || !wm_session_active()) {
         return 0;
     }
 
@@ -1557,6 +1566,10 @@ static void wm_taskbar_set_hover(uint32_t item) {
  */
 void wm_taskbar_hover(int x, int y) {
 
+    if (!wm_session_active()) {
+        return;
+    }
+
     if (wm.taskbar.pressed == WM_TASKBAR_SLIDER) {
         wm_taskbar_volume_set(wm_taskbar_slider_value(x));
     }
@@ -1566,6 +1579,10 @@ void wm_taskbar_hover(int x, int y) {
 
 
 void wm_taskbar_press(int x, int y) {
+
+    if (!wm_session_active()) {
+        return;
+    }
 
     wm.taskbar.pressed = wm_taskbar_item_at(x, y);
 
@@ -1806,6 +1823,10 @@ static void wm_taskbar_menu_pick(int row) {
  */
 bool wm_taskbar_menu_key(uint16_t vkey) {
 
+    if (!wm_session_active()) {
+        return false;
+    }
+
     if (!wm_menu_shown()) {
         return false;
     }
@@ -1936,6 +1957,10 @@ bool wm_taskbar_dismiss(void) {
  */
 bool wm_taskbar_context(int x, int y) {
 
+    if (!wm_session_active()) {
+        return false;
+    }
+
     const uint32_t item = wm_taskbar_item_at(x, y);
     const bool again    = wm_menu_shown() && wm.menu.owner == item;
 
@@ -1958,6 +1983,10 @@ bool wm_taskbar_context(int x, int y) {
 
 
 bool wm_taskbar_scroll(int x, int y, int dz) {
+
+    if (!wm_session_active()) {
+        return false;
+    }
 
     const wm_rect_t panel = wm_taskbar_volume_rect();
 
@@ -2036,7 +2065,8 @@ bool wm_taskbar_release(int x, int y) {
 
     const uint32_t pressed = wm.taskbar.pressed;
 
-    if (!pressed) {
+    if (!pressed || !wm_session_active()) {
+        wm.taskbar.pressed = 0;
         return false;
     }
 
@@ -2086,7 +2116,12 @@ bool wm_taskbar_release(int x, int y) {
     if (row >= 0) {
 
         wm_taskbar_session(false);
-        wm_spawn(wm_taskbar_session_rows[row].argv);
+
+        if (wm_taskbar_session_rows[row].argv) {
+            wm_spawn_root(wm_taskbar_session_rows[row].argv);
+        } else {
+            wm_session_end();
+        }
 
         return true;
     }
@@ -2128,6 +2163,10 @@ bool wm_taskbar_release(int x, int y) {
  */
 void wm_taskbar_drawer_toggle(void) {
 
+    if (!wm_session_active()) {
+        return;
+    }
+
     if (wm.drawers[WM_DRAWER_RAIL].window) {
 
         wm_window_request_close(wm.drawers[WM_DRAWER_RAIL].window);
@@ -2148,6 +2187,10 @@ void wm_taskbar_drawer_toggle(void) {
  */
 void wm_taskbar_session_toggle(void) {
 
+    if (!wm_session_active()) {
+        return;
+    }
+
     wm_taskbar_session(!wm_taskbar_session_open());
 }
 
@@ -2159,6 +2202,10 @@ void wm_taskbar_session_toggle(void) {
  * @param index The entry's place on the rail, counting from 0 at the top.
  */
 void wm_taskbar_activate(size_t index) {
+
+    if (!wm_session_active()) {
+        return;
+    }
 
     wm_taskbar_entry_t entries[WM_TASKBAR_ENTRIES_MAX + WM_PINS_MAX];
 
@@ -2385,6 +2432,36 @@ static void wm_taskbar_paint_halt_glyph(cairo_t* cr, double x, double y) {
 
     cairo_new_path(cr);
     ui_draw_rounded_rect_d(cr, x - g, y - g, 2.0 * g, 2.0 * g, 2.5);
+    cairo_stroke(cr);
+
+    cairo_restore(cr);
+}
+
+
+static void wm_taskbar_paint_logout_glyph(cairo_t* cr, double x, double y) {
+
+    const double g = WM_TASKBAR_SESSION_GLYPH;
+
+    cairo_save(cr);
+
+    cairo_set_line_width(cr, 2.0);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+
+    cairo_new_path(cr);
+    cairo_move_to(cr, x + 1.0, y - g);
+    cairo_line_to(cr, x - g + 1.0, y - g);
+    cairo_line_to(cr, x - g + 1.0, y + g);
+    cairo_line_to(cr, x + 1.0, y + g);
+    cairo_stroke(cr);
+
+    cairo_move_to(cr, x - 2.0, y);
+    cairo_line_to(cr, x + g + 1.0, y);
+    cairo_stroke(cr);
+
+    cairo_move_to(cr, x + g - 2.5, y - 3.5);
+    cairo_line_to(cr, x + g + 1.0, y);
+    cairo_line_to(cr, x + g - 2.5, y + 3.5);
     cairo_stroke(cr);
 
     cairo_restore(cr);
@@ -2769,6 +2846,9 @@ static void wm_taskbar_paint_session_row(cairo_t* cr, int index, int shift, doub
     } else if (item == WM_TASKBAR_RESTART) {
         wm_source(cr, wm.theme.title_active, alpha);
         wm_taskbar_paint_restart_glyph(cr, cx, cy);
+    } else if (item == WM_TASKBAR_LOGOUT) {
+        wm_source(cr, wm.theme.title_active, alpha);
+        wm_taskbar_paint_logout_glyph(cr, cx, cy);
     } else {
         wm_source(cr, wm.theme.title_active, alpha);
         wm_taskbar_paint_halt_glyph(cr, cx, cy);
@@ -3178,7 +3258,7 @@ static void wm_taskbar_paint_strip(cairo_t* cr, const wm_rect_t* work, wm_rect_t
 
 void wm_taskbar_paint(cairo_t* cr, const wm_rect_t* damage, size_t count) {
 
-    if (!wm_taskbar_visible(damage, count)) {
+    if (!wm_session_active() || !wm_taskbar_visible(damage, count)) {
         return;
     }
 
