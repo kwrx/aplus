@@ -22,7 +22,7 @@ $(SYSROOT)/usr/share/applications/aplus-terminal.desktop: assets/aplus-terminal.
 $(SYSROOT)/etc/init.d/01-aplus-terminal.sh: assets/etc/init.d/01-aplus-terminal.sh
 	$(QUIET)echo "    INSTALL $(shell realpath --relative-base=$(ROOTDIR) $@)"
 	$(QUIET)install -d $(@D)
-	$(QUIET)install -m 755 $< $@
+	$(QUIET)install -m 744 $< $@
 
 include $(ROOTDIR)/build/cross.mk
 include $(ROOTDIR)/build/build-binary.mk
