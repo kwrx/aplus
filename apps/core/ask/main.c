@@ -41,6 +41,7 @@
 
 #define ASK_NAME            "ask"
 #define ASK_TIMEOUT_CONNECT 10
+#define ASK_TIMEOUT_MODELS  15
 #define ASK_RESPONSE_MAX    (4 * 1024 * 1024)
 #define ASK_CHUNK           4096
 #define ASK_PARTS_MAX       64
@@ -1028,6 +1029,15 @@ static int ask_chat(const char* model, const char* system, const char* prompt, c
         return 1;
     }
 
+    ai_config_t config;
+
+    if (!model) {
+
+        ai_config_read(&config);
+
+        model = config.model[0] ? config.model : CONFIG_AI_API_MODEL;
+    }
+
     const ai_message_t messages[] = {
         {.role = "system", .content = system                                         },
         {.role = "user",   .content = prompt, .parts = media->parts, .count = media->count},
@@ -1038,7 +1048,7 @@ static int ask_chat(const char* model, const char* system, const char* prompt, c
     const ai_request_t request = {
         .url             = CONFIG_AI_PROVIDER_URL,
         .key             = CONFIG_AI_API_KEY,
-        .model           = model ? model : CONFIG_AI_API_MODEL,
+        .model           = model,
         .agent           = ASK_NAME,
         .messages        = messages,
         .count           = sizeof(messages) / sizeof(messages[0]),
@@ -1087,6 +1097,42 @@ static int ask_chat(const char* model, const char* system, const char* prompt, c
 }
 
 
+static int ask_list(void) {
+
+#if defined(CONFIG_HAVE_AI)
+
+    if (!*CONFIG_AI_PROVIDER_URL) {
+
+        fprintf(stderr, ASK_NAME ": no provider, set CONFIG_AI_PROVIDER_URL and build again\n");
+        return 1;
+    }
+
+    ai_models_t models;
+
+    if (ai_models(CONFIG_AI_PROVIDER_URL, CONFIG_AI_API_KEY, ASK_TIMEOUT_MODELS, &models) < 0) {
+
+        fprintf(stderr, ASK_NAME ": %s\n", models.error);
+        return 1;
+    }
+
+    for (size_t i = 0; i < models.count; i++) {
+        puts(models.names[i]);
+    }
+
+    ai_models_release(&models);
+
+    return fflush(stdout) == 0 ? 0 : 1;
+
+#else
+
+    fprintf(stderr, ASK_NAME ": built without the assistant, enable CONFIG_HAVE_AI\n");
+
+    return 1;
+
+#endif
+}
+
+
 static void ask_usage(FILE* fp) {
 
     fprintf(fp, "Usage: " ASK_NAME " [options] [question...]\n"
@@ -1099,6 +1145,7 @@ static void ask_usage(FILE* fp) {
                 "                       or a PDF, read with " ASK_MUTOOL "\n"
                 "  -c, --context FILE   give the assistant a file as background context (repeatable)\n"
                 "  -m, --model MODEL    ask MODEL instead of the configured one\n"
+                "  -l, --list-models    list the models the provider offers, one per line\n"
                 "  -r, --reasoning      let the model reason before answering: slower, but better on hard questions\n"
                 "  -t, --think          show the progress, and the reasoning with -r, on standard error\n"
                 "  -h, --help           show this help\n\n"
@@ -1112,13 +1159,14 @@ static void ask_usage(FILE* fp) {
 int main(int argc, char** argv) {
 
     static struct option options[] = {
-        {"file",    required_argument, NULL, 'f'},
-        {"context", required_argument, NULL, 'c'},
-        {"model",   required_argument, NULL, 'm'},
-        {"reasoning", no_argument,     NULL, 'r'},
-        {"think",   no_argument,       NULL, 't'},
-        {"help",    no_argument,       NULL, 'h'},
-        {NULL,      0,                 NULL, 0  },
+        {"file",        required_argument, NULL, 'f'},
+        {"context",     required_argument, NULL, 'c'},
+        {"model",       required_argument, NULL, 'm'},
+        {"list-models", no_argument,       NULL, 'l'},
+        {"reasoning",   no_argument,       NULL, 'r'},
+        {"think",       no_argument,       NULL, 't'},
+        {"help",        no_argument,       NULL, 'h'},
+        {NULL,          0,                 NULL, 0  },
     };
 
 
@@ -1138,7 +1186,7 @@ int main(int argc, char** argv) {
 
     int opt;
 
-    while ((opt = getopt_long(argc, argv, "f:c:m:rth", options, NULL)) != -1) {
+    while ((opt = getopt_long(argc, argv, "f:c:m:lrth", options, NULL)) != -1) {
 
         switch (opt) {
 
@@ -1153,6 +1201,11 @@ int main(int argc, char** argv) {
             case 'm':
                 model = optarg;
                 break;
+
+            case 'l':
+                free(files);
+                free(contexts);
+                return ask_list();
 
             case 'r':
                 ask_reasoning = true;

@@ -112,20 +112,20 @@ static const struct {
 
 } launcher_ai_programs[] = {
 
-    {"aplus-xopen",      "aplus-xopen URL|FILE|DIR = open a web page, a file or a folder with its default app"                                },
-    {"netsurf-fb",       "netsurf-fb [URL] = web browser"                                                                                     },
-    {"aplus-explorer",   "aplus-explorer [DIR] = file manager"                                                                                },
-    {"aplus-editor",     "aplus-editor [FILE] = text editor"                                                                                  },
-    {"aplus-viewer",     "aplus-viewer FILE = PDF and image viewer"                                                                           },
-    {"aplus-player",     "aplus-player [FILE] = music and audio player"                                                                       },
-    {"aplus-terminal",   "aplus-terminal = terminal"                                                                                          },
-    {"aplus-calculator", "aplus-calculator = calculator"                                                                                      },
-    {"aplus-settings",   "aplus-settings [appearance|wallpaper|network|audio|software|about] = settings; network shows the IP address"       },
-    {"aplus-wmctl",      "aplus-wmctl set wm.variant dark|light = dark or light mode"                                                         },
-    {"aplus-wmctl",      "aplus-wmctl set-theme NAME = colour theme"                                                                          },
-    {"aplus-wmctl",      "aplus-wmctl screenshot = take a screenshot"                                                                         },
-    {"pkg",              "pkg search|info|install|remove|list|update|upgrade [NAME] = software packages"                                      },
-    {"shutdown",         "shutdown -P = power off; shutdown -r = reboot"                                                                      },
+    {"aplus-xopen",      "aplus-xopen URL|FILE|DIR = open a web page, a file or a folder with its default app"                                  },
+    {"netsurf-fb",       "netsurf-fb [URL] = web browser"                                                                                       },
+    {"aplus-explorer",   "aplus-explorer [DIR] = file manager"                                                                                  },
+    {"aplus-editor",     "aplus-editor [FILE] = text editor"                                                                                    },
+    {"aplus-viewer",     "aplus-viewer FILE = PDF and image viewer"                                                                             },
+    {"aplus-player",     "aplus-player [FILE] = music and audio player"                                                                         },
+    {"aplus-terminal",   "aplus-terminal = terminal"                                                                                            },
+    {"aplus-calculator", "aplus-calculator = calculator"                                                                                        },
+    {"aplus-settings",   "aplus-settings [appearance|wallpaper|network|audio|assistant|software|about] = settings; network shows the IP address"},
+    {"aplus-wmctl",      "aplus-wmctl set wm.variant dark|light = dark or light mode"                                                           },
+    {"aplus-wmctl",      "aplus-wmctl set-theme NAME = colour theme"                                                                            },
+    {"aplus-wmctl",      "aplus-wmctl screenshot = take a screenshot"                                                                           },
+    {"pkg",              "pkg search|info|install|remove|list|update|upgrade [NAME] = software packages"                                        },
+    {"shutdown",         "shutdown -P = power off; shutdown -r = reboot"                                                                        },
 };
 
 
@@ -251,12 +251,22 @@ static uint64_t launcher_ai_hash_dir(uint64_t hash, const char* path) {
 }
 
 
+static const char* launcher_ai_model(ai_config_t* config) {
+
+    ai_config_read(config);
+
+    return config->model[0] ? config->model : CONFIG_AI_API_MODEL;
+}
+
+
 static uint64_t launcher_ai_fingerprint(void) {
 
     uint64_t hash = 0xcbf29ce484222325ULL;
 
+    ai_config_t config;
+
     hash = launcher_ai_hash_text(hash, CONFIG_AI_PROVIDER_URL);
-    hash = launcher_ai_hash_text(hash, CONFIG_AI_API_MODEL);
+    hash = launcher_ai_hash_text(hash, launcher_ai_model(&config));
     hash = launcher_ai_hash_text(hash, launcher_ai_system);
     hash = launcher_ai_hash_text(hash, launcher_ai_footer);
     hash = launcher_ai_hash_text(hash, launcher_ai_extras);
@@ -517,10 +527,12 @@ static int launcher_ai_post(const char* prompt, int tokens, ai_reply_t* reply) {
 
     messages[count++] = (ai_message_t){.role = "user", .content = prompt};
 
+    ai_config_t config;
+
     const ai_request_t request = {
         .url             = CONFIG_AI_PROVIDER_URL,
         .key             = CONFIG_AI_API_KEY,
-        .model           = CONFIG_AI_API_MODEL,
+        .model           = launcher_ai_model(&config),
         .agent           = LAUNCHER_AI_AGENT,
         .temperature     = LAUNCHER_AI_TEMPERATURE,
         .extras          = launcher_ai_extras,
