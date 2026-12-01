@@ -41,7 +41,7 @@ bool settings_job_running(const settings_job_t* job) {
 }
 
 
-static int settings_job_spawn(settings_job_t* job, const char* path, char* const argv[], settings_done_fn done) {
+int settings_job_run(settings_job_t* job, const char* path, char* const argv[], settings_done_fn done) {
 
     int fds[2];
 
@@ -189,7 +189,7 @@ int settings_elevate(settings_job_t* job, ui_widget_t* report, const char* messa
 
     argv[argc] = NULL;
 
-    if (settings_job_spawn(job, SETTINGS_SU, argv, done) < 0) {
+    if (settings_job_run(job, SETTINGS_SU, argv, done) < 0) {
 
         char text[SETTINGS_TEXT_MAX];
 

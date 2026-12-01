@@ -159,6 +159,7 @@ extern const settings_page_t settings_wallpaper;
 extern const settings_page_t settings_network;
 extern const settings_page_t settings_audio;
 extern const settings_page_t settings_datetime;
+extern const settings_page_t settings_assistant;
 extern const settings_page_t settings_software;
 extern const settings_page_t settings_about;
 
@@ -209,6 +210,7 @@ void settings_control_error(char* out, size_t size, bool failed, const ui_msg_ct
 int settings_write_file(const char* path, const char* text);
 
 bool settings_job_running(const settings_job_t* job);
+int settings_job_run(settings_job_t* job, const char* path, char* const argv[], settings_done_fn done);
 int settings_job_poll(settings_job_t* job);
 void settings_last_line(const char* output, char* out, size_t size);
 int settings_elevate(settings_job_t* job, ui_widget_t* report, const char* message, char* const helper[], settings_done_fn done);
@@ -217,6 +219,7 @@ bool settings_elevated(ui_widget_t* report, int status, const char* output, cons
 int datetime_helper(int argc, char** argv);
 int about_helper(int argc, char** argv);
 int network_helper(int argc, char** argv);
+int assistant_helper(int argc, char** argv);
 
 void settings_scroller_init(settings_scroller_t* s, ui_widget_t* thumb, ui_widget_t* anchor, void (*changed)(void));
 bool settings_scroller_set(settings_scroller_t* s, ui_rect_t view, int track_x, int content);
