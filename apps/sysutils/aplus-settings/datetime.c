@@ -25,7 +25,6 @@
 
 #include <ctype.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,35 +34,34 @@
 #include <time.h>
 #include <unistd.h>
 
-#include <aplus/ui-anim.h>
-
 #include "settings.h"
 
 
-#define DATETIME_ZONEINFO      "/usr/share/zoneinfo"
-#define DATETIME_ZONE_TAB       DATETIME_ZONEINFO "/zone.tab"
-#define DATETIME_COUNTRY_TAB    DATETIME_ZONEINFO "/iso3166.tab"
-#define DATETIME_LOCALTIME      "/etc/localtime"
-#define DATETIME_LOCALTIME_NEW  "/etc/localtime.new"
-#define DATETIME_LINK_PREFIX    "../usr/share/zoneinfo/"
-#define DATETIME_NTP_CONF       "/etc/ntp.conf"
-#define DATETIME_NTP_CONF_MAX   4096
-#define DATETIME_SERVICE        "/etc/init.d/02-ntpd.sh"
-#define DATETIME_SERVICE_PID    "/var/run/init.d/02-ntpd.sh.pid"
-#define DATETIME_NTPD           "/usr/sbin/ntpd"
-#define DATETIME_SHELL          "/bin/sh"
-#define DATETIME_SERVER_DEFAULT "pool.ntp.org"
-#define DATETIME_SERVER_MAX     64
-#define DATETIME_ZONES_MAX      512
-#define DATETIME_COUNTRIES_MAX  320
-#define DATETIME_NAME_MAX       48
-#define DATETIME_PATH_MAX       256
-#define DATETIME_POLL_MS        100
-#define DATETIME_SYNC_TIMEOUT   20000
-#define DATETIME_OUTPUT_MAX     4096
-#define DATETIME_UTC_LABEL      "Coordinated Universal Time"
-#define DATETIME_DASH           "\xE2\x80\x94"
-#define DATETIME_ELLIPSIS       "\xE2\x80\xA6"
+#define DATETIME_ZONEINFO        "/usr/share/zoneinfo"
+#define DATETIME_ZONE_TAB        DATETIME_ZONEINFO "/zone.tab"
+#define DATETIME_COUNTRY_TAB     DATETIME_ZONEINFO "/iso3166.tab"
+#define DATETIME_LOCALTIME       "/etc/localtime"
+#define DATETIME_LOCALTIME_NEW   "/etc/localtime.new"
+#define DATETIME_LINK_PREFIX     "../usr/share/zoneinfo/"
+#define DATETIME_NTP_CONF        "/etc/ntp.conf"
+#define DATETIME_NTP_CONF_MAX    4096
+#define DATETIME_SERVICE         "/etc/init.d/02-ntpd.sh"
+#define DATETIME_SERVICE_PID     "/var/run/init.d/02-ntpd.sh.pid"
+#define DATETIME_NTPD            "/usr/sbin/ntpd"
+#define DATETIME_SHELL           "/bin/sh"
+#define DATETIME_SERVER_DEFAULT  "pool.ntp.org"
+#define DATETIME_SERVER_MAX      64
+#define DATETIME_ZONES_MAX       512
+#define DATETIME_COUNTRIES_MAX   320
+#define DATETIME_NAME_MAX        48
+#define DATETIME_PATH_MAX        256
+#define DATETIME_POLL_MS         100
+#define DATETIME_SYNC_TIMEOUT    20000
+#define DATETIME_UTC_LABEL       "Coordinated Universal Time"
+#define DATETIME_DASH            "\xE2\x80\x94"
+#define DATETIME_ELLIPSIS        "\xE2\x80\xA6"
+#define DATETIME_TIMEOUT         2
+#define DATETIME_SERVICE_TIMEOUT 10000
 
 
 typedef enum {
@@ -92,9 +90,6 @@ typedef struct {
 } datetime_zone_t;
 
 
-typedef void (*datetime_done_fn)(int status, const char* output);
-
-
 static struct {
 
     settings_header_t header;
@@ -119,23 +114,15 @@ static struct {
     char current[DATETIME_PATH_MAX];
     char saved_server[DATETIME_SERVER_MAX];
 
+    char pending_server[DATETIME_SERVER_MAX];
+    size_t pending_zone;
+    bool pending_automatic;
+
     bool loaded;
     bool filling;
     bool automatic;
-    bool restart;
 
-    struct {
-
-        pid_t pid;
-        int fd;
-        uint64_t deadline;
-
-        char output[DATETIME_OUTPUT_MAX];
-        size_t length;
-
-        datetime_done_fn done;
-
-    } job;
+    settings_job_t job;
 
 } datetime;
 
@@ -246,14 +233,9 @@ static void datetime_fill_manual(void) {
 }
 
 
-static bool datetime_job_running(void) {
-    return datetime.job.pid != 0;
-}
-
-
 static void datetime_update_controls(void) {
 
-    const bool idle = !datetime_job_running();
+    const bool idle = !settings_job_running(&datetime.job);
 
     ui_button_set_style(datetime.off, datetime.automatic ? UI_BUTTON_STYLE_DEFAULT : UI_BUTTON_STYLE_PRIMARY);
     ui_button_set_style(datetime.on, datetime.automatic ? UI_BUTTON_STYLE_PRIMARY : UI_BUTTON_STYLE_DEFAULT);
@@ -262,6 +244,7 @@ static void datetime_update_controls(void) {
     ui_widget_set_enabled(datetime.on, idle);
     ui_widget_set_enabled(datetime.server, idle);
     ui_widget_set_enabled(datetime.sync, idle);
+    ui_widget_set_enabled(datetime.list, idle);
 
     ui_widget_set_enabled(datetime.date, idle && !datetime.automatic);
     ui_widget_set_enabled(datetime.time, idle && !datetime.automatic);
@@ -274,9 +257,9 @@ static bool datetime_service_enabled(void) {
 }
 
 
-static void datetime_read_server(void) {
+static void datetime_conf_server(char* out, size_t size) {
 
-    snprintf(datetime.saved_server, sizeof(datetime.saved_server), "%s", DATETIME_SERVER_DEFAULT);
+    snprintf(out, size, "%s", DATETIME_SERVER_DEFAULT);
 
     FILE* fp = fopen(DATETIME_NTP_CONF, "r");
 
@@ -290,13 +273,19 @@ static void datetime_read_server(void) {
             char value[DATETIME_SERVER_MAX];
 
             if (sscanf(line, " %15s %63s", key, value) == 2 && strcmp(key, "server") == 0) {
-                snprintf(datetime.saved_server, sizeof(datetime.saved_server), "%s", value);
+                snprintf(out, size, "%s", value);
                 break;
             }
         }
 
         fclose(fp);
     }
+}
+
+
+static void datetime_read_server(void) {
+
+    datetime_conf_server(datetime.saved_server, sizeof(datetime.saved_server));
 
     ui_entry_set_text(datetime.server, datetime.saved_server);
 }
@@ -378,52 +367,13 @@ static int datetime_write_server(const char* server) {
 }
 
 
-static int datetime_spawn(const char* path, char* const argv[], datetime_done_fn done, int timeout) {
+static int datetime_elevate(const char* message, const char* verb, const char* first, const char* second, settings_done_fn done) {
 
-    int fds[2];
+    char* helper[] = {"--datetime-helper", (char*)verb, (char*)first, (char*)second, NULL};
 
-    if (datetime_job_running() || pipe(fds) < 0) {
+    if (settings_elevate(&datetime.job, datetime.status, message, helper, done) < 0) {
         return -1;
     }
-
-    const pid_t pid = fork();
-
-    if (pid < 0) {
-        close(fds[0]);
-        close(fds[1]);
-        return -1;
-    }
-
-    if (pid == 0) {
-
-        const int null = open("/dev/null", O_RDONLY);
-
-        if (null >= 0) {
-            dup2(null, STDIN_FILENO);
-        }
-
-        dup2(fds[1], STDOUT_FILENO);
-        dup2(fds[1], STDERR_FILENO);
-
-        for (int fd = 3; fd < 256; fd++) {
-            close(fd);
-        }
-
-        execv(path, argv);
-        _exit(127);
-    }
-
-    close(fds[1]);
-
-    fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
-
-    datetime.job.pid      = pid;
-    datetime.job.fd       = fds[0];
-    datetime.job.length   = 0;
-    datetime.job.done     = done;
-    datetime.job.deadline = timeout > 0 ? ui_anim_now() + (uint64_t)timeout : 0;
-
-    datetime.job.output[0] = '\0';
 
     datetime_update_controls();
 
@@ -431,78 +381,9 @@ static int datetime_spawn(const char* path, char* const argv[], datetime_done_fn
 }
 
 
-static void datetime_drain(void) {
-
-    for (;;) {
-
-        char chunk[512];
-
-        const ssize_t n = read(datetime.job.fd, chunk, sizeof(chunk));
-
-        if (n <= 0) {
-            break;
-        }
-
-        for (ssize_t i = 0; i < n; i++) {
-
-            if (datetime.job.length + 1 >= sizeof(datetime.job.output)) {
-                memmove(datetime.job.output, datetime.job.output + sizeof(datetime.job.output) / 2, sizeof(datetime.job.output) / 2);
-                datetime.job.length -= sizeof(datetime.job.output) / 2;
-            }
-
-            datetime.job.output[datetime.job.length++] = chunk[i];
-        }
-
-        datetime.job.output[datetime.job.length] = '\0';
-    }
-}
-
-
-static void datetime_last_line(const char* output, char* out, size_t size) {
-
-    size_t end = strlen(output);
-
-    while (end > 0 && isspace((unsigned char)output[end - 1])) {
-        end--;
-    }
-
-    size_t start = end;
-
-    while (start > 0 && output[start - 1] != '\n') {
-        start--;
-    }
-
-    snprintf(out, size, "%.*s", (int)(end - start), output + start);
-}
-
-
-static void datetime_service(const char* action, datetime_done_fn done) {
-
-    char* argv[] = {DATETIME_SHELL, DATETIME_SERVICE, (char*)action, NULL};
-
-    if (datetime_spawn(DATETIME_SHELL, argv, done, 0) < 0) {
-
-        char text[SETTINGS_TEXT_MAX];
-
-        snprintf(text, sizeof(text), "Cannot run the NTP service: %s", strerror(errno));
-        datetime_report(text);
-    }
-}
-
-
-static void datetime_on_service(int status, const char* output) {
+static void datetime_report_service(void) {
 
     char text[SETTINGS_TEXT_MAX];
-
-    if (status != 0) {
-
-        char line[SETTINGS_TEXT_MAX];
-
-        datetime_last_line(output, line, sizeof(line));
-        snprintf(text, sizeof(text), "The NTP service failed: %.96s", line[0] ? line : "unknown error");
-        datetime_report(text);
-        return;
-    }
 
     if (datetime.automatic) {
         snprintf(text, sizeof(text), "The clock follows %s.", datetime.saved_server);
@@ -518,32 +399,24 @@ static void datetime_on_sync(int status, const char* output) {
 
     char text[SETTINGS_TEXT_MAX];
 
-    if (status == 0) {
+    if (status == DATETIME_TIMEOUT) {
 
-        snprintf(text, sizeof(text), "Synchronised with %s.", datetime.saved_server);
+        snprintf(text, sizeof(text), "No answer from %s.", datetime.pending_server);
         datetime_report(text);
-
-        datetime_show_now();
-        datetime_fill_manual();
-
-    } else if (status < 0) {
-
-        snprintf(text, sizeof(text), "No answer from %s.", datetime.saved_server);
-        datetime_report(text);
-
-    } else {
-
-        char line[SETTINGS_TEXT_MAX];
-
-        datetime_last_line(output, line, sizeof(line));
-        snprintf(text, sizeof(text), "Cannot synchronise: %.96s", line[0] ? line : "unknown error");
-        datetime_report(text);
+        return;
     }
 
-    if (datetime.restart) {
-        datetime.restart = false;
-        datetime_service("restart", datetime_on_service);
+    if (!settings_elevated(datetime.status, status, output, "Cannot synchronise")) {
+        return;
     }
+
+    snprintf(datetime.saved_server, sizeof(datetime.saved_server), "%s", datetime.pending_server);
+
+    snprintf(text, sizeof(text), "Synchronised with %s.", datetime.saved_server);
+    datetime_report(text);
+
+    datetime_show_now();
+    datetime_fill_manual();
 }
 
 
@@ -570,19 +443,9 @@ static bool datetime_take_server(void) {
         return false;
     }
 
-    if (strcmp(start, datetime.saved_server) == 0) {
-        return true;
-    }
-
-    if (datetime_write_server(start) < 0) {
-        snprintf(text, sizeof(text), "Cannot save the server: %s", strerror(errno));
-        datetime_report(text);
-        return false;
-    }
+    snprintf(datetime.pending_server, sizeof(datetime.pending_server), "%s", start);
 
     ui_entry_set_text(datetime.server, start);
-
-    datetime.restart = datetime.automatic;
 
     return true;
 }
@@ -593,25 +456,38 @@ static void datetime_on_sync_now(ui_widget_t* widget, void* user) {
     (void)widget;
     (void)user;
 
-    if (datetime_job_running() || !datetime_take_server()) {
-        return;
-    }
-
-    char* argv[] = {DATETIME_NTPD, "-n", "-q", "-p", datetime.saved_server, NULL};
-
-    if (datetime_spawn(DATETIME_NTPD, argv, datetime_on_sync, DATETIME_SYNC_TIMEOUT) < 0) {
-
-        char text[SETTINGS_TEXT_MAX];
-
-        snprintf(text, sizeof(text), "Cannot run ntpd: %s", strerror(errno));
-        datetime_report(text);
+    if (settings_job_running(&datetime.job) || !datetime_take_server()) {
         return;
     }
 
     char text[SETTINGS_TEXT_MAX];
 
-    snprintf(text, sizeof(text), "Asking %s for the time" DATETIME_ELLIPSIS, datetime.saved_server);
+    char message[SETTINGS_TEXT_MAX];
+
+    snprintf(message, sizeof(message), "Synchronise the clock with %s", datetime.pending_server);
+
+    if (datetime_elevate(message, "sync", datetime.pending_server, NULL, datetime_on_sync) < 0) {
+        return;
+    }
+
+    snprintf(text, sizeof(text), "Asking %s for the time" DATETIME_ELLIPSIS, datetime.pending_server);
     datetime_report(text);
+}
+
+
+static void datetime_on_automatic_done(int status, const char* output) {
+
+    if (!settings_elevated(datetime.status, status, output, "The NTP service failed")) {
+        return;
+    }
+
+    datetime.automatic = datetime.pending_automatic;
+
+    if (datetime.automatic) {
+        snprintf(datetime.saved_server, sizeof(datetime.saved_server), "%s", datetime.pending_server);
+    }
+
+    datetime_report_service();
 }
 
 
@@ -621,7 +497,7 @@ static void datetime_on_automatic(ui_widget_t* widget, void* user) {
 
     const bool enable = (intptr_t)user != 0;
 
-    if (datetime_job_running() || enable == datetime.automatic) {
+    if (settings_job_running(&datetime.job) || enable == datetime.automatic) {
         return;
     }
 
@@ -629,22 +505,33 @@ static void datetime_on_automatic(ui_widget_t* widget, void* user) {
         return;
     }
 
-    if (chmod(DATETIME_SERVICE, enable ? 0755 : 0644) < 0) {
+    datetime.pending_automatic = enable;
 
-        char text[SETTINGS_TEXT_MAX];
+    char message[SETTINGS_TEXT_MAX];
 
-        snprintf(text, sizeof(text), "Cannot change the NTP service: %s", strerror(errno));
-        datetime_report(text);
+    if (enable) {
+        snprintf(message, sizeof(message), "Keep the clock in sync with %s", datetime.pending_server);
+    } else {
+        snprintf(message, sizeof(message), "Stop synchronising the clock");
+    }
+
+    if (datetime_elevate(message, "auto", enable ? "on" : "off", enable ? datetime.pending_server : NULL, datetime_on_automatic_done) < 0) {
         return;
     }
 
-    datetime.automatic = enable;
-    datetime.restart   = false;
-
     datetime_report(enable ? "Starting the NTP service" DATETIME_ELLIPSIS : "Stopping the NTP service" DATETIME_ELLIPSIS);
-    datetime_service(enable ? "restart" : "stop", datetime_on_service);
+}
 
-    datetime_update_controls();
+
+static void datetime_on_set_done(int status, const char* output) {
+
+    if (!settings_elevated(datetime.status, status, output, "Cannot set the clock")) {
+        return;
+    }
+
+    datetime_show_now();
+    datetime_fill_manual();
+    datetime_report("Date and time set.");
 }
 
 
@@ -653,7 +540,7 @@ static void datetime_on_set(ui_widget_t* widget, void* user) {
     (void)widget;
     (void)user;
 
-    if (datetime.automatic || datetime_job_running()) {
+    if (datetime.automatic || settings_job_running(&datetime.job)) {
         return;
     }
 
@@ -696,20 +583,15 @@ static void datetime_on_set(ui_widget_t* widget, void* user) {
         return;
     }
 
-    const struct timespec ts = {.tv_sec = when, .tv_nsec = 0};
+    char epoch[32];
 
-    if (clock_settime(CLOCK_REALTIME, &ts) < 0) {
+    snprintf(epoch, sizeof(epoch), "%lld", (long long)when);
 
-        char text[SETTINGS_TEXT_MAX];
+    char message[SETTINGS_TEXT_MAX];
 
-        snprintf(text, sizeof(text), "Cannot set the clock: %s", strerror(errno));
-        datetime_report(text);
-        return;
-    }
+    snprintf(message, sizeof(message), "Set the clock to %04d-%02d-%02d %02d:%02d:%02d", year, month, day, hour, minute, second);
 
-    datetime_show_now();
-    datetime_fill_manual();
-    datetime_report("Date and time set.");
+    datetime_elevate(message, "time", epoch, NULL, datetime_on_set_done);
 }
 
 
@@ -904,6 +786,9 @@ static int datetime_link_zone(const char* zone) {
 }
 
 
+static void datetime_on_zone_done(int status, const char* output);
+
+
 static void datetime_on_zone(ui_widget_t* widget, int index, void* user) {
 
     (void)user;
@@ -918,13 +803,28 @@ static void datetime_on_zone(ui_widget_t* widget, int index, void* user) {
         return;
     }
 
-    char text[SETTINGS_TEXT_MAX];
+    datetime.pending_zone = i;
 
-    if (datetime_link_zone(datetime.zones[i].name) < 0) {
-        snprintf(text, sizeof(text), "Cannot change the time zone: %s", strerror(errno));
-        datetime_report(text);
+    char message[SETTINGS_TEXT_MAX];
+
+    snprintf(message, sizeof(message), "Change the time zone to %.64s", datetime.zones[i].name);
+
+    if (datetime_elevate(message, "zone", datetime.zones[i].name, NULL, datetime_on_zone_done) < 0) {
+        datetime_fill();
+    }
+}
+
+
+static void datetime_on_zone_done(int status, const char* output) {
+
+    if (!settings_elevated(datetime.status, status, output, "Cannot change the time zone")) {
+        datetime_fill();
         return;
     }
+
+    const size_t i = datetime.pending_zone;
+
+    char text[SETTINGS_TEXT_MAX];
 
     datetime_reload_zone();
     datetime_read_zone();
@@ -936,7 +836,7 @@ static void datetime_on_zone(ui_widget_t* widget, int index, void* user) {
         datetime_fill_manual();
     }
 
-    snprintf(text, sizeof(text), "The time zone is now %s.", datetime.zones[i].name);
+    snprintf(text, sizeof(text), "The time zone is now %.64s.", i < datetime.zone_count ? datetime.zones[i].name : datetime.current);
     datetime_report(text);
 }
 
@@ -975,8 +875,6 @@ static int datetime_build(void) {
     if (!datetime.off || !datetime.on || !datetime.server || !datetime.sync || !datetime.date || !datetime.time || !datetime.set || !datetime.status || !datetime.zone_heading || !datetime.search || !datetime.list) {
         return -1;
     }
-
-    datetime.job.fd = -1;
 
     ui_entry_on_submit(datetime.server, datetime_on_sync_now, NULL);
     ui_entry_on_submit(datetime.date, datetime_on_set, NULL);
@@ -1079,7 +977,7 @@ static void datetime_enter(void) {
 
     datetime.automatic = datetime_service_enabled();
 
-    if (!datetime_job_running()) {
+    if (!settings_job_running(&datetime.job)) {
         datetime_report("");
         datetime_read_server();
     }
@@ -1092,52 +990,17 @@ static void datetime_enter(void) {
 }
 
 
-static int datetime_poll(uint64_t now) {
-
-    datetime_drain();
-
-    int status;
-
-    const pid_t e = waitpid(datetime.job.pid, &status, WNOHANG);
-
-    if (e == 0) {
-
-        if (datetime.job.deadline == 0 || now < datetime.job.deadline) {
-            return DATETIME_POLL_MS;
-        }
-
-        kill(datetime.job.pid, SIGKILL);
-        waitpid(datetime.job.pid, &status, 0);
-
-        status = -1;
-
-    } else {
-        status = e < 0 ? 1 : WIFEXITED(status) ? WEXITSTATUS(status) : 1;
-    }
-
-    datetime_drain();
-
-    close(datetime.job.fd);
-
-    const datetime_done_fn done = datetime.job.done;
-
-    datetime.job.pid = 0;
-    datetime.job.fd  = -1;
-
-    done(status, datetime.job.output);
-
-    datetime_update_controls();
-
-    return datetime_job_running() ? 0 : -1;
-}
-
-
 static int datetime_tick(uint64_t now, bool visible) {
 
     int wait = -1;
 
-    if (datetime_job_running()) {
-        wait = datetime_poll(now);
+    if (settings_job_running(&datetime.job)) {
+
+        wait = settings_job_poll(&datetime.job);
+
+        if (!settings_job_running(&datetime.job)) {
+            datetime_update_controls();
+        }
     }
 
     if (!visible) {
@@ -1153,6 +1016,199 @@ static int datetime_tick(uint64_t now, bool visible) {
     const int second = (int)((1000000000L - ts.tv_nsec) / 1000000L) + 1;
 
     return wait >= 0 && wait < second ? wait : second;
+}
+
+
+static int datetime_helper_wait(pid_t pid, int timeout) {
+
+    int status;
+
+    for (int waited = 0;; waited += DATETIME_POLL_MS) {
+
+        const pid_t e = waitpid(pid, &status, WNOHANG);
+
+        if (e == pid) {
+            return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        }
+
+        if (e < 0) {
+            return 1;
+        }
+
+        if (timeout > 0 && waited >= timeout) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+            return -1;
+        }
+
+        usleep(DATETIME_POLL_MS * 1000);
+    }
+}
+
+
+static int datetime_helper_run(const char* path, char* const argv[], int timeout) {
+
+    const pid_t pid = fork();
+
+    if (pid < 0) {
+        fprintf(stderr, "cannot run %s: %s\n", path, strerror(errno));
+        return 1;
+    }
+
+    if (pid == 0) {
+        execv(path, argv);
+        fprintf(stderr, "cannot run %s: %s\n", path, strerror(errno));
+        _exit(127);
+    }
+
+    return datetime_helper_wait(pid, timeout);
+}
+
+
+static int datetime_helper_service(const char* action) {
+
+    char* argv[] = {DATETIME_SHELL, DATETIME_SERVICE, (char*)action, NULL};
+
+    const int status = datetime_helper_run(DATETIME_SHELL, argv, DATETIME_SERVICE_TIMEOUT);
+
+    if (status != 0) {
+        fprintf(stderr, "the NTP service did not %s\n", action);
+        return 1;
+    }
+
+    return 0;
+}
+
+
+static int datetime_helper_server(const char* server, bool* changed) {
+
+    char current[DATETIME_SERVER_MAX];
+
+    *changed = false;
+
+    if (!datetime_valid_server(server)) {
+        fprintf(stderr, "not a server name: %s\n", server);
+        return -1;
+    }
+
+    datetime_conf_server(current, sizeof(current));
+
+    if (strcmp(current, server) == 0) {
+        return 0;
+    }
+
+    if (datetime_write_server(server) < 0) {
+        fprintf(stderr, "cannot save the server: %s\n", strerror(errno));
+        return -1;
+    }
+
+    *changed = true;
+
+    return 0;
+}
+
+
+static int datetime_helper_time(const char* epoch) {
+
+    char* end = NULL;
+
+    errno = 0;
+
+    const long long when = strtoll(epoch, &end, 10);
+
+    if (errno || !end || *end || when <= 0) {
+        fprintf(stderr, "not a time: %s\n", epoch);
+        return 1;
+    }
+
+    const struct timespec ts = {.tv_sec = (time_t)when, .tv_nsec = 0};
+
+    if (clock_settime(CLOCK_REALTIME, &ts) < 0) {
+        fprintf(stderr, "%s\n", strerror(errno));
+        return 1;
+    }
+
+    return 0;
+}
+
+
+static int datetime_helper_sync(const char* server) {
+
+    bool changed;
+
+    if (datetime_helper_server(server, &changed) < 0) {
+        return 1;
+    }
+
+    char* argv[] = {DATETIME_NTPD, "-n", "-q", "-p", (char*)server, NULL};
+
+    const int status = datetime_helper_run(DATETIME_NTPD, argv, DATETIME_SYNC_TIMEOUT);
+
+    if (changed && datetime_service_enabled()) {
+        datetime_helper_service("restart");
+    }
+
+    if (status < 0) {
+        return DATETIME_TIMEOUT;
+    }
+
+    return status == 0 ? 0 : 1;
+}
+
+
+static int datetime_helper_automatic(const char* state, const char* server) {
+
+    const bool enable = strcmp(state, "on") == 0;
+
+    if (!enable && strcmp(state, "off") != 0) {
+        fprintf(stderr, "not a state: %s\n", state);
+        return 1;
+    }
+
+    if (enable) {
+
+        bool changed;
+
+        if (!server || datetime_helper_server(server, &changed) < 0) {
+            return 1;
+        }
+    }
+
+    if (chmod(DATETIME_SERVICE, enable ? 0755 : 0644) < 0) {
+        fprintf(stderr, "cannot change the NTP service: %s\n", strerror(errno));
+        return 1;
+    }
+
+    return datetime_helper_service(enable ? "restart" : "stop");
+}
+
+
+int datetime_helper(int argc, char** argv) {
+
+    if (argc == 2 && strcmp(argv[0], "time") == 0) {
+        return datetime_helper_time(argv[1]);
+    }
+
+    if (argc == 2 && strcmp(argv[0], "zone") == 0) {
+
+        if (datetime_link_zone(argv[1]) < 0) {
+            fprintf(stderr, "%s\n", strerror(errno));
+            return 1;
+        }
+
+        return 0;
+    }
+
+    if (argc == 2 && strcmp(argv[0], "sync") == 0) {
+        return datetime_helper_sync(argv[1]);
+    }
+
+    if ((argc == 2 || argc == 3) && strcmp(argv[0], "auto") == 0) {
+        return datetime_helper_automatic(argv[1], argc == 3 ? argv[2] : NULL);
+    }
+
+    fprintf(stderr, "unknown request\n");
+    return 1;
 }
 
 

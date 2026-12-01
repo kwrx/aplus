@@ -62,6 +62,18 @@ static const settings_page_t* const settings_pages[] = {
 #define SETTINGS_PAGES (sizeof(settings_pages) / sizeof(settings_pages[0]))
 
 
+static const struct {
+
+    const char* flag;
+    int (*run)(int argc, char** argv);
+
+} settings_helpers[] = {
+    {"--datetime-helper", datetime_helper},
+    {"--about-helper",    about_helper   },
+    {"--network-helper",  network_helper },
+};
+
+
 
 settings_t settings;
 
@@ -929,6 +941,20 @@ static void show_usage(int status) {
 int main(int argc, char** argv) {
 
     size_t initial = 0;
+
+    for (size_t i = 0; argc >= 2 && i < sizeof(settings_helpers) / sizeof(settings_helpers[0]); i++) {
+
+        if (strcmp(argv[1], settings_helpers[i].flag) != 0) {
+            continue;
+        }
+
+        if (geteuid() != 0) {
+            fprintf(stderr, "%s runs as root, through " SETTINGS_SU "\n", argv[1]);
+            return 1;
+        }
+
+        return settings_helpers[i].run(argc - 2, argv + 2);
+    }
 
     if (argc > 2) {
         show_usage(1);

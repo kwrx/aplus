@@ -29,6 +29,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <cairo/cairo.h>
 
@@ -47,6 +48,26 @@
 #define SETTINGS_UNKNOWN      "Unknown"
 #define SETTINGS_TIMES        "\xC3\x97"
 #define SETTINGS_SCROLL_TRACK 8
+#define SETTINGS_SU           "/usr/bin/aplus-su"
+#define SETTINGS_SELF         "/usr/bin/aplus-settings"
+#define SETTINGS_DISMISSED    126
+#define SETTINGS_REFUSED      127
+#define SETTINGS_JOB_OUTPUT   4096
+
+
+typedef void (*settings_done_fn)(int status, const char* output);
+
+typedef struct {
+
+    pid_t pid;
+    int fd;
+
+    char output[SETTINGS_JOB_OUTPUT];
+    size_t length;
+
+    settings_done_fn done;
+
+} settings_job_t;
 
 
 /**
@@ -186,6 +207,16 @@ void settings_row_set(settings_row_t* row, const char* text);
 void settings_format_size(uint64_t bytes, char* out, size_t size);
 void settings_control_error(char* out, size_t size, bool failed, const ui_msg_ctl_reply_t* reply);
 int settings_write_file(const char* path, const char* text);
+
+bool settings_job_running(const settings_job_t* job);
+int settings_job_poll(settings_job_t* job);
+void settings_last_line(const char* output, char* out, size_t size);
+int settings_elevate(settings_job_t* job, ui_widget_t* report, const char* message, char* const helper[], settings_done_fn done);
+bool settings_elevated(ui_widget_t* report, int status, const char* output, const char* what);
+
+int datetime_helper(int argc, char** argv);
+int about_helper(int argc, char** argv);
+int network_helper(int argc, char** argv);
 
 void settings_scroller_init(settings_scroller_t* s, ui_widget_t* thumb, ui_widget_t* anchor, void (*changed)(void));
 bool settings_scroller_set(settings_scroller_t* s, ui_rect_t view, int track_x, int content);

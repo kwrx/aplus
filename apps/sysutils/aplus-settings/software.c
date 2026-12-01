@@ -127,31 +127,6 @@ static void software_report(const char* text) {
 
 
 /**
- * @brief Reports the last line a job printed, which is what pkg leaves its reason in.
- *
- * @param output The job's output.
- * @param out Receives the line.
- * @param size The size of @p out.
- */
-static void software_last_line(const char* output, char* out, size_t size) {
-
-    size_t end = strlen(output);
-
-    while (end > 0 && isspace((unsigned char)output[end - 1])) {
-        end--;
-    }
-
-    size_t start = end;
-
-    while (start > 0 && output[start - 1] != '\n' && output[start - 1] != '\r') {
-        start--;
-    }
-
-    snprintf(out, size, "%.*s", (int)(end - start), output + start);
-}
-
-
-/**
  * @brief Finds a package by name.
  *
  * @param name The name.
@@ -325,7 +300,7 @@ static void software_fill(void) {
  * @param verbose Whether to show each line it prints at the foot of the page.
  * @return 0, or -1 when pkg cannot be started.
  */
-static int software_spawn(char* const argv[], software_done_fn done, bool verbose) {
+static int software_spawn(const char* path, char* const argv[], software_done_fn done, bool verbose) {
 
     int fds[2];
 
@@ -356,7 +331,7 @@ static int software_spawn(char* const argv[], software_done_fn done, bool verbos
             close(fd);
         }
 
-        execv(SOFTWARE_PKG, argv);
+        execv(path, argv);
         _exit(127);
     }
 
@@ -424,7 +399,7 @@ static bool software_drain(void) {
 
         char line[SETTINGS_TEXT_MAX];
 
-        software_last_line(software.job.output, line, sizeof(line));
+        settings_last_line(software.job.output, line, sizeof(line));
 
         if (line[0]) {
             software_report(line);
@@ -542,7 +517,7 @@ static void software_on_list(int status, const char* output) {
 
     static char* const argv[] = {"pkg", "search", NULL};
 
-    if (software_spawn(argv, software_on_search, false) < 0) {
+    if (software_spawn(SOFTWARE_PKG, argv, software_on_search, false) < 0) {
         software_on_search(1, "");
     }
 }
@@ -555,7 +530,7 @@ static void software_refresh(void) {
 
     static char* const argv[] = {"pkg", "list", NULL};
 
-    if (software_spawn(argv, software_on_list, false) < 0) {
+    if (software_spawn(SOFTWARE_PKG, argv, software_on_list, false) < 0) {
         software_report("Cannot start the package manager.");
     }
 }
@@ -569,11 +544,17 @@ static void software_refresh(void) {
  */
 static void software_on_action(int status, const char* output) {
 
+    if (status == SETTINGS_DISMISSED || status == SETTINGS_REFUSED) {
+        settings_elevated(software.status, status, output, "The package manager failed");
+        software_update_buttons();
+        return;
+    }
+
     if (status != 0) {
 
         char line[SETTINGS_TEXT_MAX];
 
-        software_last_line(output, line, sizeof(line));
+        settings_last_line(output, line, sizeof(line));
         software_report(line[0] ? line : "The package manager failed.");
 
         software_update_buttons();
@@ -590,15 +571,16 @@ static void software_on_action(int status, const char* output) {
  * @param command The pkg command.
  * @param name The package, or NULL.
  */
-static void software_run(const char* command, const char* name) {
+static bool software_run(const char* message, const char* command, const char* name) {
 
-    char* argv[] = {"pkg", "-y", (char*)command, (char*)name, NULL};
+    char* argv[] = {SETTINGS_SU, "-m", (char*)message, "--", SOFTWARE_PKG, "-y", (char*)command, (char*)name, NULL};
 
     char text[SETTINGS_TEXT_MAX];
 
-    if (software_spawn(argv, software_on_action, true) < 0) {
-        software_report("Cannot start the package manager.");
-        return;
+    if (software_spawn(SETTINGS_SU, argv, software_on_action, true) < 0) {
+        snprintf(text, sizeof(text), "Cannot run " SETTINGS_SU ": %s", strerror(errno));
+        software_report(text);
+        return false;
     }
 
     snprintf(text, sizeof(text),
@@ -606,6 +588,8 @@ static void software_run(const char* command, const char* name) {
              "\xE2\x80\xA6",
              command, name ? " " : "", name ? name : "");
     software_report(text);
+
+    return true;
 }
 
 
@@ -622,9 +606,17 @@ static void software_on_install(ui_widget_t* widget, void* user) {
 
     const software_package_t* package = software_find(software.selected);
 
-    if (package) {
-        software_run(software_upgradable(package) ? "upgrade" : "install", package->name);
+    if (!package) {
+        return;
     }
+
+    const bool upgrade = software_upgradable(package);
+
+    char message[SETTINGS_TEXT_MAX];
+
+    snprintf(message, sizeof(message), "%s %s", upgrade ? "Update" : "Install", package->name);
+
+    software_run(message, upgrade ? "upgrade" : "install", package->name);
 }
 
 
@@ -639,9 +631,15 @@ static void software_on_remove(ui_widget_t* widget, void* user) {
     (void)widget;
     (void)user;
 
-    if (software.selected[0]) {
-        software_run("remove", software.selected);
+    if (!software.selected[0]) {
+        return;
     }
+
+    char message[SETTINGS_TEXT_MAX];
+
+    snprintf(message, sizeof(message), "Remove %s", software.selected);
+
+    software_run(message, "remove", software.selected);
 }
 
 
@@ -656,7 +654,7 @@ static void software_on_upgrade(ui_widget_t* widget, void* user) {
     (void)widget;
     (void)user;
 
-    software_run("upgrade", NULL);
+    software_run("Update every package that has a newer version", "upgrade", NULL);
 }
 
 
@@ -671,14 +669,9 @@ static void software_on_check(ui_widget_t* widget, void* user) {
     (void)widget;
     (void)user;
 
-    static char* const argv[] = {"pkg", "update", NULL};
-
-    if (software_spawn(argv, software_on_action, true) < 0) {
-        software_report("Cannot start the package manager.");
-        return;
+    if (software_run("Fetch the package index", "update", NULL)) {
+        software_report("Fetching the package index\xE2\x80\xA6");
     }
-
-    software_report("Fetching the package index\xE2\x80\xA6");
 }
 
 

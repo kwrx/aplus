@@ -105,6 +105,8 @@ static struct {
 
     uint64_t next_refresh;
 
+    settings_job_t job;
+
 } network;
 
 
@@ -355,6 +357,26 @@ static void network_read_servers(void) {
 }
 
 
+static void network_update_controls(void) {
+
+    const bool idle = !settings_job_running(&network.job);
+
+    ui_widget_set_enabled(network.servers, idle);
+    ui_widget_set_enabled(network.save, idle);
+}
+
+
+static void network_on_save_done(int status, const char* output) {
+
+    if (!settings_elevated(network.status, status, output, "Cannot save the servers")) {
+        return;
+    }
+
+    network_read_servers();
+    network_report("Saved. New lookups use these servers.");
+}
+
+
 /**
  * @brief Writes the servers the field names into NETWORK_RESOLV, keeping every line that is not a nameserver.
  *
@@ -365,6 +387,10 @@ static void network_on_save(ui_widget_t* widget, void* user) {
 
     (void)widget;
     (void)user;
+
+    if (settings_job_running(&network.job)) {
+        return;
+    }
 
     char list[SETTINGS_TEXT_MAX];
     char servers[NETWORK_SERVERS_MAX][INET6_ADDRSTRLEN];
@@ -397,6 +423,35 @@ static void network_on_save(ui_widget_t* widget, void* user) {
         return;
     }
 
+    char* helper[NETWORK_SERVERS_MAX + 3] = {"--network-helper", "dns"};
+
+    size_t length = 0;
+
+    for (size_t i = 0; i < count; i++) {
+
+        helper[2 + i] = servers[i];
+
+        if (length < sizeof(text)) {
+            length += (size_t)snprintf(text + length, sizeof(text) - length, "%s%s", i ? ", " : "", servers[i]);
+        }
+    }
+
+    helper[2 + count] = NULL;
+
+    char message[SETTINGS_TEXT_MAX];
+
+    snprintf(message, sizeof(message), "Use %.96s for name lookups", text);
+
+    if (settings_elevate(&network.job, network.status, message, helper, network_on_save_done) < 0) {
+        return;
+    }
+
+    network_report("");
+    network_update_controls();
+}
+
+
+static int network_write_servers(char* const servers[], size_t count) {
 
     static char contents[NETWORK_RESOLV_MAX];
 
@@ -420,8 +475,8 @@ static void network_on_save(ui_widget_t* widget, void* user) {
 
             if (length >= sizeof(contents)) {
                 fclose(fp);
-                network_report("The resolver configuration is too long to rewrite.");
-                return;
+                errno = EFBIG;
+                return -1;
             }
         }
 
@@ -432,14 +487,38 @@ static void network_on_save(ui_widget_t* widget, void* user) {
         length += (size_t)snprintf(contents + length, sizeof(contents) - length, "nameserver %s\n", servers[i]);
     }
 
-    if (length >= sizeof(contents) || settings_write_file(NETWORK_RESOLV, contents) < 0) {
-        snprintf(text, sizeof(text), "Cannot save the servers: %s", length >= sizeof(contents) ? "too long" : strerror(errno));
-        network_report(text);
-        return;
+    if (length >= sizeof(contents)) {
+        errno = EFBIG;
+        return -1;
     }
 
-    network_read_servers();
-    network_report("Saved. New lookups use these servers.");
+    return settings_write_file(NETWORK_RESOLV, contents);
+}
+
+
+int network_helper(int argc, char** argv) {
+
+    if (argc < 2 || argc > NETWORK_SERVERS_MAX + 1 || strcmp(argv[0], "dns") != 0) {
+        fprintf(stderr, "unknown request\n");
+        return 1;
+    }
+
+    for (int i = 1; i < argc; i++) {
+
+        unsigned char addr[sizeof(struct in6_addr)];
+
+        if (inet_pton(AF_INET, argv[i], addr) != 1 && inet_pton(AF_INET6, argv[i], addr) != 1) {
+            fprintf(stderr, "not an IP address: %s\n", argv[i]);
+            return 1;
+        }
+    }
+
+    if (network_write_servers(argv + 1, (size_t)(argc - 1)) < 0) {
+        fprintf(stderr, "%s\n", errno == EFBIG ? "the resolver configuration is too long to rewrite" : strerror(errno));
+        return 1;
+    }
+
+    return 0;
 }
 
 
@@ -572,8 +651,10 @@ static void network_restyle(void) {
  */
 static void network_enter(void) {
 
-    network_read_servers();
-    network_report("");
+    if (!settings_job_running(&network.job)) {
+        network_read_servers();
+        network_report("");
+    }
 
     network.next_refresh = 0;
 }
@@ -588,8 +669,19 @@ static void network_enter(void) {
  */
 static int network_tick(uint64_t now, bool visible) {
 
+    int wait = -1;
+
+    if (settings_job_running(&network.job)) {
+
+        wait = settings_job_poll(&network.job);
+
+        if (!settings_job_running(&network.job)) {
+            network_update_controls();
+        }
+    }
+
     if (!visible) {
-        return -1;
+        return wait;
     }
 
     if (now >= network.next_refresh) {
@@ -597,7 +689,9 @@ static int network_tick(uint64_t now, bool visible) {
         network.next_refresh = now + NETWORK_REFRESH_MS;
     }
 
-    return (int)(network.next_refresh - now);
+    const int refresh = (int)(network.next_refresh - now);
+
+    return wait >= 0 && wait < refresh ? wait : refresh;
 }
 
 

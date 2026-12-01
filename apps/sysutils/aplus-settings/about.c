@@ -100,6 +100,9 @@ static struct {
 
     uint64_t next_refresh;
 
+    settings_job_t job;
+    char pending[ABOUT_NAME_MAX + 2];
+
 } about;
 
 
@@ -242,13 +245,50 @@ static bool about_valid_name(const char* name) {
  * @param widget The Rename button or the field.
  * @param user Unused.
  */
+static void about_update_controls(void) {
+
+    const bool idle = !settings_job_running(&about.job);
+
+    ui_widget_set_enabled(about.hostname, idle);
+    ui_widget_set_enabled(about.rename, idle);
+}
+
+
+static void about_show_hostname(void) {
+
+    struct utsname uts;
+
+    if (uname(&uts) == 0) {
+        settings_row_set(&about.card.rows[ABOUT_HOSTNAME_ROW], uts.nodename);
+    }
+}
+
+
+static void about_on_rename_done(int status, const char* output) {
+
+    about_show_hostname();
+
+    if (!settings_elevated(about.status, status, output, "Cannot rename the device")) {
+        return;
+    }
+
+    char text[SETTINGS_TEXT_MAX];
+
+    snprintf(text, sizeof(text), "Renamed to %s.", about.pending);
+    about_report(text);
+}
+
+
 static void about_on_rename(ui_widget_t* widget, void* user) {
 
     (void)widget;
     (void)user;
 
-    char text[SETTINGS_TEXT_MAX];
     char name[ABOUT_NAME_MAX + 2];
+
+    if (settings_job_running(&about.job)) {
+        return;
+    }
 
     snprintf(name, sizeof(name), "%s", ui_entry_text(about.hostname));
 
@@ -257,24 +297,52 @@ static void about_on_rename(ui_widget_t* widget, void* user) {
         return;
     }
 
-    if (sethostname(name, strlen(name)) < 0) {
-        snprintf(text, sizeof(text), "Cannot rename the device: %s", strerror(errno));
-        about_report(text);
+    snprintf(about.pending, sizeof(about.pending), "%s", name);
+
+    char message[SETTINGS_TEXT_MAX];
+
+    snprintf(message, sizeof(message), "Rename this device to %s", about.pending);
+
+    char* helper[] = {"--about-helper", "hostname", about.pending, NULL};
+
+    if (settings_elevate(&about.job, about.status, message, helper, about_on_rename_done) < 0) {
         return;
     }
 
-    settings_row_set(&about.card.rows[ABOUT_HOSTNAME_ROW], name);
+    about_report("");
+    about_update_controls();
+}
+
+
+int about_helper(int argc, char** argv) {
+
+    if (argc != 2 || strcmp(argv[0], "hostname") != 0) {
+        fprintf(stderr, "unknown request\n");
+        return 1;
+    }
+
+    const char* name = argv[1];
+
+    if (!about_valid_name(name)) {
+        fprintf(stderr, "not a device name: %s\n", name);
+        return 1;
+    }
+
+    if (sethostname(name, strlen(name)) < 0) {
+        fprintf(stderr, "%s\n", strerror(errno));
+        return 1;
+    }
+
+    char text[ABOUT_NAME_MAX + 2];
 
     snprintf(text, sizeof(text), "%s\n", name);
 
     if (settings_write_file(ABOUT_HOSTNAME, text) < 0) {
-        snprintf(text, sizeof(text), "Renamed, but the next boot will not keep it: %s", strerror(errno));
-        about_report(text);
-        return;
+        fprintf(stderr, "renamed, but the next boot will not keep it: %s\n", strerror(errno));
+        return 1;
     }
 
-    snprintf(text, sizeof(text), "Renamed to %s.", name);
-    about_report(text);
+    return 0;
 }
 
 
@@ -506,6 +574,11 @@ static void about_enter(void) {
 
     struct utsname uts;
 
+    if (settings_job_running(&about.job)) {
+        about.next_refresh = 0;
+        return;
+    }
+
     if (uname(&uts) == 0) {
         ui_entry_set_text(about.hostname, uts.nodename);
     }
@@ -525,8 +598,19 @@ static void about_enter(void) {
  */
 static int about_tick(uint64_t now, bool visible) {
 
+    int wait = -1;
+
+    if (settings_job_running(&about.job)) {
+
+        wait = settings_job_poll(&about.job);
+
+        if (!settings_job_running(&about.job)) {
+            about_update_controls();
+        }
+    }
+
     if (!visible) {
-        return -1;
+        return wait;
     }
 
     if (now >= about.next_refresh) {
@@ -534,7 +618,9 @@ static int about_tick(uint64_t now, bool visible) {
         about.next_refresh = now + ABOUT_REFRESH_MS;
     }
 
-    return (int)(about.next_refresh - now);
+    const int refresh = (int)(about.next_refresh - now);
+
+    return wait >= 0 && wait < refresh ? wait : refresh;
 }
 
 
