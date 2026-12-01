@@ -539,6 +539,8 @@ const char* ui_entry_text(const ui_widget_t* widget);
  */
 void ui_entry_set_placeholder(ui_widget_t* widget, const char* text);
 void ui_entry_set_font(ui_widget_t* widget, ui_font_weight_t weight, double size);
+void ui_entry_set_secret(ui_widget_t* widget, bool secret);
+void ui_entry_clear(ui_widget_t* widget);
 
 /**
  * @brief Sets what runs after every edit, which is what a search field filters from.

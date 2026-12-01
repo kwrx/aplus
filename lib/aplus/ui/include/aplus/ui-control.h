@@ -67,6 +67,8 @@ extern "C" {
 #define UI_CTL_SCREENSHOT       0x1006
 #define UI_CTL_SET_CLIPBOARD    0x1007
 #define UI_CTL_GET_CLIPBOARD    0x1008
+#define UI_CTL_SESSION_BEGIN    0x1009
+#define UI_CTL_SESSION_END      0x100A
 
 #define UI_CTL_REPLY 0x9001
 
@@ -78,6 +80,7 @@ extern "C" {
 #define UI_CTL_SECTION_MAX 16
 #define UI_CTL_KEY_MAX     32
 #define UI_CTL_OPTIONS_MAX 8
+#define UI_CTL_USER_MAX    32
 
 /**
  * @brief Drops the user's value for a key, giving it back to the theme.
@@ -118,6 +121,13 @@ typedef struct {
     uint32_t flags;
 
 } __attribute__((packed)) ui_msg_ctl_option_t;
+
+
+typedef struct {
+
+    char user[UI_CTL_USER_MAX];
+
+} __attribute__((packed)) ui_msg_ctl_session_t;
 
 
 /**
@@ -162,6 +172,8 @@ int ui_control_set_options(const ui_msg_ctl_option_t* options, size_t count, ui_
  * @return 0, or -1 with errno set: EINVAL for an unknown key.
  */
 int ui_control_get_option(const char* section, const char* key, char* out, size_t size);
+int ui_control_session_begin(const char* user, ui_msg_ctl_reply_t* reply);
+int ui_control_session_end(ui_msg_ctl_reply_t* reply);
 
 
 #ifdef __cplusplus

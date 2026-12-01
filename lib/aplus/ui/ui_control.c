@@ -215,3 +215,47 @@ int ui_control_get_option(const char* section, const char* key, char* out, size_
 
     return 0;
 }
+
+
+static int ui_control_status(uint16_t type, const void* payload, size_t size, ui_msg_ctl_reply_t* reply) {
+
+    ui_msg_ctl_reply_t answer;
+
+    if (!reply) {
+        reply = &answer;
+    }
+
+    if (ui_control_request(NULL, type, payload, size, reply) < 0) {
+        return -1;
+    }
+
+    if (reply->status) {
+        errno = reply->status;
+        return -1;
+    }
+
+    return 0;
+}
+
+
+int ui_control_session_begin(const char* user, ui_msg_ctl_reply_t* reply) {
+
+    if (!user || user[0] == '\0' || strlen(user) >= UI_CTL_USER_MAX) {
+        errno = EINVAL;
+        return -1;
+    }
+
+
+    ui_msg_ctl_session_t msg;
+
+    memset(&msg, 0, sizeof(msg));
+    strcpy(msg.user, user);
+
+    return ui_control_status(UI_CTL_SESSION_BEGIN, &msg, sizeof(msg), reply);
+}
+
+
+int ui_control_session_end(ui_msg_ctl_reply_t* reply) {
+
+    return ui_control_status(UI_CTL_SESSION_END, NULL, 0, reply);
+}

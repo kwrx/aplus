@@ -144,19 +144,52 @@ static ui_rect_t ui_entry_text_rect(const ui_widget_t* widget) {
  * @param offset How far into the text to measure.
  * @return The width in pixels.
  */
-static double ui_entry_width_to(const ui_widget_t* widget, size_t offset) {
+static const char* ui_entry_shown(const ui_widget_t* widget, size_t offset, char* out, size_t size) {
 
-    char head[UI_ENTRY_TEXT_MAX];
-
-    if (offset >= sizeof(head)) {
-        offset = sizeof(head) - 1;
+    if (offset >= UI_ENTRY_TEXT_MAX) {
+        offset = UI_ENTRY_TEXT_MAX - 1;
     }
 
-    memcpy(head, widget->entry.text, offset);
+    if (!widget->entry.secret) {
 
-    head[offset] = '\0';
+        memcpy(out, widget->entry.text, offset);
 
-    return ui_draw_text_width(head, ui_entry_font(widget), widget->entry.size);
+        out[offset] = '\0';
+
+        return out;
+    }
+
+
+    static const char bullet[] = "\xE2\x80\xA2";
+
+    size_t length = 0;
+
+    for (size_t i = 0; i < offset && widget->entry.text[i] != '\0'; i++) {
+
+        if (((unsigned char)widget->entry.text[i] & 0xC0) == 0x80) {
+            continue;
+        }
+
+        if (length + sizeof(bullet) > size) {
+            break;
+        }
+
+        memcpy(out + length, bullet, sizeof(bullet) - 1);
+
+        length += sizeof(bullet) - 1;
+    }
+
+    out[length] = '\0';
+
+    return out;
+}
+
+
+static double ui_entry_width_to(const ui_widget_t* widget, size_t offset) {
+
+    char head[UI_ENTRY_TEXT_MAX * 3];
+
+    return ui_draw_text_width(ui_entry_shown(widget, offset, head, sizeof(head)), ui_entry_font(widget), widget->entry.size);
 }
 
 
@@ -185,7 +218,7 @@ static void ui_entry_reveal_caret(ui_widget_t* widget) {
 
 
     const int caret = (int)ui_entry_width_to(widget, widget->entry.caret);
-    const int full  = (int)ui_draw_text_width(widget->entry.text, ui_entry_font(widget), widget->entry.size);
+    const int full  = (int)ui_entry_width_to(widget, strlen(widget->entry.text));
 
     if (caret - widget->entry.scroll > text.width - UI_ENTRY_CARET_WIDTH) {
         widget->entry.scroll = caret - text.width + UI_ENTRY_CARET_WIDTH;
@@ -427,6 +460,35 @@ void ui_entry_set_font(ui_widget_t* widget, ui_font_weight_t weight, double size
 }
 
 
+void ui_entry_set_secret(ui_widget_t* widget, bool secret) {
+
+    if (!ui_widget_is(widget, UI_WIDGET_ENTRY)) {
+        return;
+    }
+
+    widget->entry.secret = secret;
+
+    ui_entry_reveal_caret(widget);
+    ui_widget_invalidate(widget);
+}
+
+
+void ui_entry_clear(ui_widget_t* widget) {
+
+    if (!ui_widget_is(widget, UI_WIDGET_ENTRY)) {
+        return;
+    }
+
+    explicit_bzero(widget->entry.text, sizeof(widget->entry.text));
+
+    widget->entry.caret  = 0;
+    widget->entry.scroll = 0;
+
+    ui_entry_reveal_caret(widget);
+    ui_widget_invalidate(widget);
+}
+
+
 /**
  * @brief Follows the theme's font size, unless the app named one, and scrolls the caret back into view at it.
  *
@@ -497,7 +559,11 @@ static void ui_entry_draw(ui_widget_t* widget, cairo_t* cr) {
 
     const ui_rect_t scrolled = {text.x - widget->entry.scroll, text.y, text.width + widget->entry.scroll, text.height};
 
-    ui_draw_text(cr, scrolled, empty ? widget->entry.placeholder : widget->entry.text, ui_entry_font(widget), widget->entry.size, color, UI_ALIGN_LEFT);
+    char shown[UI_ENTRY_TEXT_MAX * 3];
+
+    ui_draw_text(cr, scrolled, empty ? widget->entry.placeholder : ui_entry_shown(widget, strlen(widget->entry.text), shown, sizeof(shown)), ui_entry_font(widget), widget->entry.size, color, UI_ALIGN_LEFT);
+
+    explicit_bzero(shown, sizeof(shown));
 
 
     if (widget->entry.focused && widget->entry.caret_on && widget->enabled && widget->view->active) {
@@ -718,6 +784,10 @@ static int ui_entry_tick(ui_widget_t* widget, uint64_t now) {
 
 
 static void ui_entry_on_destroy(ui_widget_t* widget) {
+
+    if (widget->entry.secret) {
+        explicit_bzero(widget->entry.text, sizeof(widget->entry.text));
+    }
 
     ui_keymap_close(widget->entry.keymap);
 

@@ -248,6 +248,8 @@ struct ui_widget {
             double size;
             bool size_set;
 
+            bool secret;
+
             size_t caret;
 
             int scroll;
