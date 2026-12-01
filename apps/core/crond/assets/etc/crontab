@@ -14,7 +14,7 @@
 # or a step (*/10). Lines starting with '#' and empty lines are ignored.
 
 SHELL=/bin/sh
-PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
 
 # Every 15 minutes: flush dirty buffers to disk.
 */15 *  *  *  *    sync
