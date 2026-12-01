@@ -35,6 +35,12 @@
 #define AI_AGENT_DEFAULT "libai"
 #define AI_BUFFER_MIN    4096
 
+#define AI_MODELS_SUFFIX   "/chat/completions"
+#define AI_MODELS_PATH     "/models"
+#define AI_MODELS_URL_MAX  1024
+#define AI_MODELS_LIMIT    (1024 * 1024)
+#define AI_MODELS_NAME_MAX 256
+
 
 typedef struct {
 
@@ -736,4 +742,198 @@ void ai_reply_release(ai_reply_t* reply) {
 
     reply->content = NULL;
     reply->size    = 0;
+}
+
+
+typedef struct {
+
+    ai_buffer_t body;
+    bool overflow;
+
+} ai_fetch_t;
+
+
+static size_t ai_gather(char* ptr, size_t size, size_t count, void* user) {
+
+    ai_fetch_t* fetch = user;
+
+    const size_t got = size * count;
+
+    if (fetch->body.size + got > AI_MODELS_LIMIT) {
+
+        fetch->overflow = true;
+        return 0;
+    }
+
+    ai_buffer_append(&fetch->body, ptr, got);
+
+    return fetch->body.failed ? 0 : got;
+}
+
+
+static bool ai_models_url(const char* url, char* out, size_t max) {
+
+    const char* at = NULL;
+
+    for (const char* p = strstr(url, AI_MODELS_SUFFIX); p; p = strstr(p + 1, AI_MODELS_SUFFIX)) {
+        at = p;
+    }
+
+    if (!at) {
+        return false;
+    }
+
+    return (size_t)snprintf(out, max, "%.*s" AI_MODELS_PATH "%s", (int)(at - url), url, at + strlen(AI_MODELS_SUFFIX)) < max;
+}
+
+
+static int ai_models_parse(const char* body, ai_models_t* models) {
+
+    const char* data = ai_json_member(body, "data");
+
+    if (!data) {
+
+        snprintf(models->error, sizeof(models->error), "The endpoint sent no list of models.");
+        return -1;
+    }
+
+    size_t total = 0;
+
+    while (ai_json_element(data, total)) {
+        total++;
+    }
+
+    if ((models->names = calloc(total ? total : 1, sizeof(char*))) == NULL) {
+
+        snprintf(models->error, sizeof(models->error), "Out of memory.");
+        return -1;
+    }
+
+    for (size_t i = 0; i < total; i++) {
+
+        char name[AI_MODELS_NAME_MAX];
+
+        if (ai_json_string(ai_json_member(ai_json_element(data, i), "id"), name, sizeof(name)) == 0) {
+            continue;
+        }
+
+        if ((models->names[models->count] = strdup(name)) == NULL) {
+
+            snprintf(models->error, sizeof(models->error), "Out of memory.");
+            return -1;
+        }
+
+        models->count++;
+    }
+
+    return 0;
+}
+
+
+int ai_models(const char* url, const char* key, long timeout, ai_models_t* models) {
+
+    memset(models, 0, sizeof(*models));
+
+    if (!url || !*url) {
+
+        snprintf(models->error, sizeof(models->error), "No endpoint to ask.");
+        return -1;
+    }
+
+    char endpoint[AI_MODELS_URL_MAX];
+
+    if (!ai_models_url(url, endpoint, sizeof(endpoint))) {
+
+        snprintf(models->error, sizeof(models->error), "Cannot tell where %.160s lists its models.", url);
+        return -1;
+    }
+
+    if (ai_init() < 0) {
+
+        snprintf(models->error, sizeof(models->error), "Cannot initialise the HTTPS library.");
+        return -1;
+    }
+
+    CURL* curl = curl_easy_init();
+
+    if (!curl) {
+
+        snprintf(models->error, sizeof(models->error), "Out of memory.");
+        return -1;
+    }
+
+
+    ai_fetch_t fetch = {0};
+
+    char auth[512];
+
+    struct curl_slist* headers = NULL;
+
+    if (key && *key) {
+
+        snprintf(auth, sizeof(auth), "Authorization: Bearer %s", key);
+        headers = curl_slist_append(headers, auth);
+    }
+
+    curl_easy_setopt(curl, CURLOPT_URL, endpoint);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, ai_gather);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &fetch);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, AI_AGENT_DEFAULT);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+
+    if (timeout > 0) {
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, timeout);
+    }
+
+    const CURLcode code = curl_easy_perform(curl);
+
+    long status = 0;
+
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+
+
+    int result = -1;
+
+    if (fetch.overflow) {
+        snprintf(models->error, sizeof(models->error), "The list of models is too long.");
+    } else if (fetch.body.failed) {
+        snprintf(models->error, sizeof(models->error), "Out of memory.");
+    } else if (code != CURLE_OK) {
+        snprintf(models->error, sizeof(models->error), "%s.", curl_easy_strerror(code));
+    } else if (fetch.body.size == 0) {
+        snprintf(models->error, sizeof(models->error), "The endpoint answered %ld with nothing.", status);
+    } else if (ai_failed(fetch.body.data, models->error, sizeof(models->error))) {
+        result = -1;
+    } else if (status != 200) {
+        snprintf(models->error, sizeof(models->error), "The endpoint answered %ld.", status);
+    } else {
+        result = ai_models_parse(fetch.body.data, models);
+    }
+
+    free(fetch.body.data);
+
+    if (result < 0) {
+        ai_models_release(models);
+    }
+
+    return result;
+}
+
+
+void ai_models_release(ai_models_t* models) {
+
+    for (size_t i = 0; i < models->count; i++) {
+        free(models->names[i]);
+    }
+
+    free(models->names);
+
+    models->names = NULL;
+    models->count = 0;
 }

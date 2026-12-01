@@ -30,6 +30,9 @@
 
 #define AI_RESPONSE_MAX_DEFAULT (1024 * 1024)
 
+#define AI_CONFIG_PATH      "/etc/assistant.conf"
+#define AI_CONFIG_VALUE_MAX 128
+
 typedef enum {
 
     AI_KIND_TEXT,
@@ -105,9 +108,29 @@ typedef struct {
 
 } ai_reply_t;
 
+typedef struct {
+
+    char** names;
+    size_t count;
+
+    char error[AI_ERROR_MAX];
+
+} ai_models_t;
+
+typedef struct {
+
+    char model[AI_CONFIG_VALUE_MAX];
+
+} ai_config_t;
+
 int ai_init(void);
 int ai_chat(const ai_request_t* request, ai_reply_t* reply);
 void ai_reply_release(ai_reply_t* reply);
+int ai_models(const char* url, const char* key, long timeout, ai_models_t* models);
+void ai_models_release(ai_models_t* models);
 ai_kind_t ai_kind(const char* path);
+
+int ai_config_read(ai_config_t* config);
+int ai_config_write(const ai_config_t* config);
 
 #endif
