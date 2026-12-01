@@ -27,7 +27,9 @@
 #include <aplus/errno.h>
 #include <aplus/hal.h>
 #include <aplus/ipc.h>
+#include <aplus/smp.h>
 #include <aplus/syscall.h>
+#include <aplus/task.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -52,6 +54,10 @@ extern spinlock_t hostname_lock;
 
 SYSCALL(
     170, sethostname, long sys_sethostname(char* name, int len) {
+        if (unlikely(current_task->euid != 0)) {
+            return -EPERM;
+        }
+
         if (unlikely(!name))
             return -EFAULT;
 
