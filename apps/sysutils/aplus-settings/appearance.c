@@ -54,7 +54,7 @@
 #define APPEARANCE_MINUS        "\xE2\x88\x92"
 #define APPEARANCE_OPACITY_STEP 5.0
 #define APPEARANCE_OPACITY_KEY  "taskbar_opacity"
-#define APPEARANCE_OPACITY      0.9
+#define APPEARANCE_OPACITY      0.95
 
 
 /**

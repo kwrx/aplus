@@ -83,7 +83,7 @@
  */
 #define WM_SHADOW_TASKBAR 0.60
 
-#define WM_TASKBAR_OPACITY 0.9
+#define WM_TASKBAR_OPACITY 0.95
 
 /**
  * @brief How a window grows into place when it opens and shrinks away when it closes.
@@ -110,14 +110,14 @@
 /**
  * @brief The default palette, as component lists, for whatever the theme file leaves out or when there is none.
  *
- * Every surface is a neutral dark grey a shade apart from the one behind it; the ring marks the active window.
+ * Every surface is a blue-tinted dark grey a shade apart from the one behind it; the ring marks the active window.
  */
 
-#define WM_COLOR_DESKTOP_TOP    0.086, 0.086, 0.086
-#define WM_COLOR_DESKTOP_BOTTOM 0.043, 0.043, 0.043
+#define WM_COLOR_DESKTOP_TOP    0.078, 0.102, 0.227
+#define WM_COLOR_DESKTOP_BOTTOM 0.039, 0.051, 0.078
 
-#define WM_COLOR_TITLE_ACTIVE 0.933, 0.933, 0.933
-#define WM_COLOR_TITLE_IDLE   0.588, 0.588, 0.588
+#define WM_COLOR_TITLE_ACTIVE 0.902, 0.914, 0.937
+#define WM_COLOR_TITLE_IDLE   0.608, 0.639, 0.690
 
 #define WM_COLOR_OUTLINE        0.000, 0.000, 0.000, 0.55
 #define WM_COLOR_HIGHLIGHT      1.000, 1.000, 1.000, 0.10
@@ -130,13 +130,13 @@
 #define WM_COLOR_CLOSE_OVER 0.898, 0.282, 0.302
 #define WM_COLOR_CLOSE_DOWN 0.741, 0.196, 0.220
 
-#define WM_COLOR_ACCENT 0.208, 0.518, 0.894
+#define WM_COLOR_ACCENT 0.424, 0.643, 0.961
 
-#define WM_COLOR_TASKBAR        0.071, 0.071, 0.071, 1.00
+#define WM_COLOR_TASKBAR        0.051, 0.059, 0.075, 1.00
 #define WM_COLOR_TASKBAR_HOVER  1.000, 1.000, 1.000, 0.07
 #define WM_COLOR_TASKBAR_ACTIVE 1.000, 1.000, 1.000, 0.11
 #define WM_COLOR_TASKBAR_DOWN   1.000, 1.000, 1.000, 0.16
-#define WM_COLOR_TASKBAR_MARK   0.600, 0.600, 0.600, 0.70
+#define WM_COLOR_TASKBAR_MARK   0.608, 0.639, 0.690, 1.00
 #define WM_COLOR_TASKBAR_POWER  0.898, 0.282, 0.302
 #define WM_COLOR_TASKBAR_EDGE   1.000, 1.000, 1.000, 0.08
 
@@ -161,7 +161,7 @@
  * The limit is on the image as it comes out of the file, before it is scaled down to the screen.
  */
 
-#define WM_WALLPAPER_PATH     "/usr/share/images/aplus-dark.webp"
+#define WM_WALLPAPER_PATH     "/usr/share/images/glass-dark.webp"
 #define WM_WALLPAPER_MAX_SIZE 8192
 
 /**

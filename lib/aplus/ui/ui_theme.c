@@ -32,19 +32,19 @@
 /**
  * @brief The scheme a client wakes up with, continuing the frame the window manager draws around it.
  *
- * The chrome is hueless and `primary` is the one saturated colour, which the focus ring shares.
+ * The chrome is a blue-tinted grey and `primary` is the one saturated colour, with a brighter focus ring.
  */
 static const ui_theme_t ui_theme_default = {
 
-    .background     = UI_RGB(0x2B, 0x2B, 0x2B),
-    .surface        = UI_RGB(0x34, 0x34, 0x34),
-    .surface_sunken = UI_RGB(0x1C, 0x1C, 0x1C),
+    .background     = UI_RGB(0x1D, 0x20, 0x26),
+    .surface        = UI_RGB(0x26, 0x2A, 0x32),
+    .surface_sunken = UI_RGB(0x13, 0x15, 0x1A),
 
-    .primary    = UI_RGB(0x1B, 0x6A, 0xCA),
+    .primary    = UI_RGB(0x25, 0x63, 0xC9),
     .on_primary = UI_RGB(0xFF, 0xFF, 0xFF),
 
-    .secondary    = UI_RGB(0x3A, 0x3A, 0x3A),
-    .on_secondary = UI_RGB(0xEE, 0xEE, 0xEE),
+    .secondary    = UI_RGB(0x31, 0x36, 0x40),
+    .on_secondary = UI_RGB(0xE6, 0xE9, 0xEF),
 
     .danger    = UI_RGB(0xC9, 0x36, 0x3C),
     .on_danger = UI_RGB(0xFF, 0xFF, 0xFF),
@@ -52,11 +52,11 @@ static const ui_theme_t ui_theme_default = {
     .hover  = UI_RGBA(0xFF, 0xFF, 0xFF, 0.07),
     .active = UI_RGBA(0xFF, 0xFF, 0xFF, 0.14),
 
-    .border     = UI_RGBA(0xFF, 0xFF, 0xFF, 0.07),
-    .focus_ring = UI_RGB(0x35, 0x84, 0xE4),
+    .border     = UI_RGBA(0xFF, 0xFF, 0xFF, 0.10),
+    .focus_ring = UI_RGB(0x6C, 0xA4, 0xF5),
 
-    .text       = UI_RGB(0xEE, 0xEE, 0xEE),
-    .text_muted = UI_RGB(0x9A, 0x9A, 0x9A),
+    .text       = UI_RGB(0xE6, 0xE9, 0xEF),
+    .text_muted = UI_RGB(0x9B, 0xA3, 0xB0),
 
     .disabled_fade = 0.55,
 

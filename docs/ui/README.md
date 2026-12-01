@@ -196,7 +196,7 @@ is missing or does not decode, it falls back to the grey gradient and says so on
 `-w`/`--wallpaper` names a different one:
 
 ```sh
-aplus-wm -w /usr/share/images/04.webp &
+aplus-wm -w /usr/share/images/prism-dark.webp &
 ```
 
 From a running terminal, a GUI application is started like any other program. A few server

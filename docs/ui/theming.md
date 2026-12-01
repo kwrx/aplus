@@ -296,7 +296,7 @@ every theme until it is given back:
 
 ```
 aplus-wmctl set ui.font_size 15
-aplus-wmctl set wm.wallpaper /usr/share/images/05.webp
+aplus-wmctl set wm.wallpaper /usr/share/images/maple-dark.webp
 aplus-wmctl get ui.font_size
 aplus-wmctl unset ui.font_size
 ```
@@ -341,7 +341,7 @@ own palette: `desktop_top`, `desktop_bottom`, `title_active`,
 `taskbar_edge` is the hairline along every edge the taskbar shows the desktop, the rail's and
 those of whatever slides out of it, as one line; `taskbar_shadow` is how dark the shadow under
 the drawers, the session menu and the popout is, against a window's. The rail casts none.
-`taskbar_opacity`, from `0.0` to `1.0` and `0.9` by default, is how much of the `taskbar`
+`taskbar_opacity`, from `0.0` to `1.0` and `0.95` by default, is how much of the `taskbar`
 colour lies over the blurred desktop behind the rail, the border and everything that slides
 out of them; at `1.0` the blur is skipped and they are opaque. The settings' *Taskbar opacity*
 slider writes it to the overlay rather than the theme file.
@@ -352,15 +352,17 @@ by its title, buttons, icon and shadow instead.
 
 Anything a file leaves out keeps the built-in value, so a theme can be a single accent colour.
 A key nothing knows is logged and skipped. With no file at all, the server uses the built-in
-theme and reports its name as `default`. The dark variant of `default.conf` spells the built-in
-values out, and its light variant is the counterpart.
+theme and reports its name as `default`; `/etc/ui/theme.conf` links to `glass.conf` out of the
+box.
 
-The other shipped themes are generated, one per wallpaper in `/usr/share/images` (the `aplus-*`
-pictures excepted), by `scripts/gen-themes`: the hue that carries the most colour in the picture
-becomes `primary`, `focus_ring` and the WM `accent`, the greys are tinted slightly towards it,
-and every pair a widget draws is checked against WCAG contrast before the file is written. Run
-it again after adding a wallpaper rather than editing the generated files; its `NAMES` table
-gives each picture a theme name.
+Every shipped theme is generated, one per wallpaper in `/usr/share/images`, by
+`scripts/gen-themes`: the hue that carries the most colour in the picture becomes `primary`,
+`focus_ring` and the WM `accent`, the greys are tinted slightly towards it, and every pair a
+widget draws is checked against WCAG contrast before the file is written. A pair of pictures
+named `NAME-dark.webp` and `NAME-light.webp` makes one theme, `NAME`, whose variants each take
+their own wallpaper, desktop colours and accent from their own picture; a single picture serves
+both variants. Run it again after adding a wallpaper rather than editing the generated files;
+its `NAMES` table names the single pictures, whose files are numbered.
 
 ### Following it in an application
 
