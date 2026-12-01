@@ -23,6 +23,6 @@ endif
 
 $(SYSROOT)/etc/init.d/03-aplus-launcher.sh: assets/etc/init.d/03-aplus-launcher.sh
 	$(QUIET)echo "    INSTALL $(shell realpath --relative-base=$(ROOTDIR) $@)"
-	$(QUIET)install -m 755 $< $@
+	$(QUIET)install -m 744 $< $@
 
 include $(ROOTDIR)/build/build-binary.mk

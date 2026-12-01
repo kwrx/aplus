@@ -18,7 +18,7 @@ $(INSTALLED): $(TARGET)
 $(SYSROOT)/etc/init.d/03-pymonitor.sh: assets/etc/init.d/03-pymonitor.sh
 	$(QUIET)echo "    INSTALL $(shell realpath --relative-base=$(ROOTDIR) $@)"
 	$(QUIET)mkdir -p $(dir $@)
-	$(QUIET)install -m 755 $< $@
+	$(QUIET)install -m 744 $< $@
 
 clean:
 

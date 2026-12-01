@@ -8,7 +8,7 @@ RESOURCES 	+= $(SYSROOT)/etc/ntp.conf
 
 $(SYSROOT)/etc/init.sh: assets/etc/init.sh
 	$(QUIET)echo "    INSTALL $(shell realpath --relative-base=$(ROOTDIR) $@)"
-	$(QUIET)install -m 755 $< $@
+	$(QUIET)install -m 500 $< $@
 
 $(SYSROOT)/etc/init.d/00-init.sh: assets/etc/init.d/00-init.sh
 	$(QUIET)echo "    INSTALL $(shell realpath --relative-base=$(ROOTDIR) $@)"
@@ -18,7 +18,7 @@ $(SYSROOT)/etc/init.d/00-init.sh: assets/etc/init.d/00-init.sh
 $(SYSROOT)/etc/init.d/02-ntpd.sh: assets/etc/init.d/02-ntpd.sh
 	$(QUIET)echo "    INSTALL $(shell realpath --relative-base=$(ROOTDIR) $@)"
 	$(QUIET)mkdir -p $(SYSROOT)/etc/init.d
-	$(QUIET)install -m 755 $< $@
+	$(QUIET)install -m 744 $< $@
 
 $(SYSROOT)/etc/ntp.conf: assets/etc/ntp.conf
 	$(QUIET)echo "    INSTALL $(shell realpath --relative-base=$(ROOTDIR) $@)"
