@@ -155,6 +155,7 @@ stage_3() {
     packages="system-base system-cursors system-fonts system-images system-keymaps"
 
     packages="$packages aplus"
+    packages="$packages musl"
     packages="$packages busybox"
     packages="$packages bash"
     packages="$packages dash"
