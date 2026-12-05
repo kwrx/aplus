@@ -79,17 +79,11 @@
 #define EXECVE_SCRIPT_DEPTH 4
 
 
-#define AUX_ENT(id, value)     \
-    {                          \
-        uio_wptr(sp++, id);    \
-        uio_wptr(sp++, value); \
-    }
-
-
 struct execve_layout {
 
     uintptr_t stack;
     uintptr_t bottom;
+    uintptr_t sp;
 };
 
 
@@ -298,7 +292,35 @@ static long __execve_stack(const char* strings, size_t size, size_t argc, size_t
     uio_unlock(at_random, sizeof(entropy));
 
 
-    uintptr_t* sp = (uintptr_t*)layout->bottom;
+    const uintptr_t auxv[] = {
+        AT_RANDOM, at_random,
+        AT_PAGESZ, arch_vmm_getpagesize(),
+        AT_PHDR,   phdr_addr,
+        AT_PHENT,  head->e_phentsize,
+        AT_PHNUM,  head->e_phnum,
+        AT_HWCAP,  0,
+        AT_HWCAP2, 0,
+        AT_CLKTCK, arch_timer_generic_getres(),
+        AT_UID,    current_task->uid,
+        AT_GID,    current_task->gid,
+        AT_EUID,   creds->euid,
+        AT_EGID,   creds->egid,
+        AT_SECURE, creds->secure,
+        AT_ENTRY,  head->e_entry,
+        AT_FLAGS,  0,
+        AT_NULL,   0,
+    };
+
+    const size_t words = 1 + argc + 1 + envc + 1 + sizeof(auxv) / sizeof(*auxv);
+    
+    if (words * sizeof(uintptr_t) + 16 > layout->stack - layout->bottom) {
+        return -E2BIG;
+    }
+
+    layout->sp = (layout->stack - words * sizeof(uintptr_t)) & ~15UL;
+
+
+    uintptr_t* sp = (uintptr_t*)layout->sp;
     size_t off    = 0;
 
     uio_wptr(sp++, argc);
@@ -317,23 +339,9 @@ static long __execve_stack(const char* strings, size_t size, size_t argc, size_t
 
     uio_wptr(sp++, 0UL);
 
-
-    AUX_ENT(AT_RANDOM, at_random);
-    AUX_ENT(AT_PAGESZ, arch_vmm_getpagesize());
-    AUX_ENT(AT_PHDR, phdr_addr);
-    AUX_ENT(AT_PHENT, head->e_phentsize);
-    AUX_ENT(AT_PHNUM, head->e_phnum);
-    AUX_ENT(AT_HWCAP, 0);
-    AUX_ENT(AT_HWCAP2, 0);
-    AUX_ENT(AT_CLKTCK, arch_timer_generic_getres());
-    AUX_ENT(AT_UID, current_task->uid);
-    AUX_ENT(AT_GID, current_task->gid);
-    AUX_ENT(AT_EUID, creds->euid);
-    AUX_ENT(AT_EGID, creds->egid);
-    AUX_ENT(AT_SECURE, creds->secure);
-    AUX_ENT(AT_ENTRY, head->e_entry);
-    AUX_ENT(AT_FLAGS, 0);
-    AUX_ENT(AT_NULL, 0);
+    for (size_t i = 0; i < sizeof(auxv) / sizeof(*auxv); i++) {
+        uio_wptr(sp++, auxv[i]);
+    }
 
     return 0;
 }
@@ -828,7 +836,7 @@ SYSCALL(
 
         sched_account(false);
 
-        arch_userspace_enter(head.e_entry, layout.stack, (void*)layout.bottom);
+        arch_userspace_enter(head.e_entry, layout.sp, (void*)layout.sp);
 
 
         return -EINTR;
